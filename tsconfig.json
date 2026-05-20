@@ -3,15 +3,12 @@
   "compilerOptions": {
     "strict": true,
     "paths": {
-      "@/*": [
-        "./*"
-      ]
-    }
+      "@/*": ["./*"]
+    },
+    "skipLibCheck": true, // Bỏ qua kiểm tra types trong node_modules (rất hữu ích cho victory-native và một số thư viện khác)
+    "noImplicitAny": false, // Giảm strictness cho các tham số implicit any (giúp với tickFormat trong Victory)
+    "allowSyntheticDefaultImports": true, // Hỗ trợ import default từ module không có default export
+    "esModuleInterop": true // Giúp import module CJS/ESM mượt hơn
   },
-  "include": [
-    "**/*.ts",
-    "**/*.tsx",
-    ".expo/types/**/*.ts",
-    "expo-env.d.ts"
-  ]
+  "include": ["**/*.ts", "**/*.tsx", ".expo/types/**/*.ts", "expo-env.d.ts"]
 }
