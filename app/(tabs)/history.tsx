@@ -1,11 +1,10 @@
-import { Stack, useFocusEffect } from "expo-router";
+import { useFocusEffect } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
 import React, { useState, useCallback } from "react";
 import {
     ActivityIndicator,
     Alert,
     FlatList,
-    Modal,
     ScrollView,
     StyleSheet,
     Text,
@@ -13,6 +12,10 @@ import {
     View,
 } from "react-native";
 import { MaterialIcons } from "@expo/vector-icons";
+import { BottomSheet } from "@/components/ui/bottom-sheet";
+import { EmptyState } from "@/components/ui/empty-state";
+import { PageHeader } from "@/components/ui/page-header";
+import { colors, radius, shadow, spacing } from "@/src/theme";
 
 export default function HistoryScreen() {
   const db = useSQLiteContext();
@@ -31,7 +34,7 @@ export default function HistoryScreen() {
   };
 
   // Hàm tải danh sách hóa đơn từ Database
-  const loadOrders = async () => {
+  const loadOrders = useCallback(async () => {
     try {
       setIsLoading(true);
       let whereClause = "";
@@ -51,13 +54,13 @@ export default function HistoryScreen() {
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [dateFilter, db]);
 
   // Tự động load lại dữ liệu mỗi khi mở màn hình này
   useFocusEffect(
     useCallback(() => {
       loadOrders();
-    }, [dateFilter]),
+    }, [loadOrders]),
   );
 
   const [selectedOrder, setSelectedOrder] = useState<any | null>(null);
@@ -140,7 +143,7 @@ export default function HistoryScreen() {
     // Xác định màu sắc và chữ dựa trên trạng thái
     const isCompleted = item.status === "completed";
     const statusText = isCompleted ? "Thành công" : "Đã hủy";
-    const statusColor = isCompleted ? "#4CAF50" : "#F44336"; // Xanh cho thành công, Đỏ cho đã hủy
+    const statusColor = isCompleted ? colors.success : colors.danger;
 
     const paymentText =
       item.payment_method === "cash" ? "Tiền mặt" : "Chuyển khoản";
@@ -150,35 +153,73 @@ export default function HistoryScreen() {
         style={styles.card}
         onPress={() => viewOrderDetails(item)}
       >
-        <View style={styles.cardHeader}>
-          <Text style={styles.orderId}>Mã đơn: #{item.id}</Text>
-          <Text style={styles.orderDate}>{formatDate(item.created_at)}</Text>
+        <View style={[styles.orderIcon, !isCompleted && styles.orderIconCancelled]}>
+          <MaterialIcons
+            name={isCompleted ? "receipt-long" : "receipt"}
+            size={22}
+            color={isCompleted ? colors.primary : colors.danger}
+          />
         </View>
-
-        <View style={styles.divider} />
-
-        <View style={styles.cardBody}>
-          <View>
+        <View style={styles.orderContent}>
+          <View style={styles.cardHeader}>
+            <Text style={styles.orderId}>Đơn #{item.id}</Text>
+            <View style={[styles.statusBadge, { backgroundColor: isCompleted ? colors.successSoft : colors.dangerSoft }]}>
+              <Text style={[styles.statusText, { color: statusColor }]}>{statusText}</Text>
+            </View>
+          </View>
             <Text style={styles.totalAmount}>
               {formatCurrency(item.total_amount)}
             </Text>
-            <Text style={styles.paymentMethod}>Thanh toán: {paymentText}</Text>
+          <View style={styles.orderMeta}>
+            <Text style={styles.orderDate}>{formatDate(item.created_at)}</Text>
+            <View style={styles.metaDot} />
+            <Text style={styles.paymentMethod}>{paymentText}</Text>
           </View>
-
-          <View style={[styles.statusBadge, { backgroundColor: statusColor }]}>
-            <Text style={styles.statusText}>{statusText}</Text>
-          </View>
+          {(item.customer_name || item.customer_phone) && (
+            <View style={styles.customerMeta}>
+              <MaterialIcons
+                name="person-outline"
+                size={13}
+                color={colors.primary}
+              />
+              <Text style={styles.customerMetaText} numberOfLines={1}>
+                {item.customer_name || "Khách lẻ"}
+                {item.customer_phone ? ` · ${item.customer_phone}` : ""}
+              </Text>
+            </View>
+          )}
         </View>
+        <MaterialIcons name="chevron-right" size={22} color={colors.borderStrong} />
       </TouchableOpacity>
     );
   };
 
   return (
     <View style={styles.container}>
-      {/* Tiêu đề màn hình */}
-      <Stack.Screen
-        options={{ title: "Lịch sử bán hàng", headerTitleAlign: "center" }}
+      <PageHeader
+        title="Đơn hàng"
+        subtitle={`${orders.length} hóa đơn theo bộ lọc hiện tại`}
+        icon="receipt-long"
       />
+
+      <View style={styles.summaryCard}>
+        <View>
+          <Text style={styles.summaryLabel}>Doanh thu theo bộ lọc</Text>
+          <Text style={styles.summaryValue}>
+            {formatCurrency(
+              orders
+                .filter((order) => order.status === "completed")
+                .reduce((sum, order) => sum + order.total_amount, 0),
+            )}
+          </Text>
+        </View>
+        <View style={styles.summaryCount}>
+          <Text style={styles.summaryCountValue}>
+            {orders.filter((order) => order.status === "completed").length}
+          </Text>
+          <Text style={styles.summaryCountLabel}>đơn thành công</Text>
+        </View>
+      </View>
 
       {/* BỘ LỌC NGÀY */}
       <View style={styles.filterBar}>
@@ -201,12 +242,16 @@ export default function HistoryScreen() {
       {isLoading ? (
         <ActivityIndicator
           size="large"
-          color="#0000ff"
+          color={colors.primary}
           style={{ marginTop: 50 }}
         />
       ) : orders.length === 0 ? (
         <View style={styles.emptyContainer}>
-          <Text style={styles.emptyText}>Chưa có hóa đơn nào.</Text>
+          <EmptyState
+            icon="receipt-long"
+            title="Chưa có hóa đơn"
+            description="Các giao dịch hoàn tất sẽ được lưu và hiển thị tại đây."
+          />
         </View>
       ) : (
         <FlatList
@@ -218,23 +263,12 @@ export default function HistoryScreen() {
       )}
 
       {/* MODAL CHI TIẾT HÓA ĐƠN */}
-      <Modal
+      <BottomSheet
         visible={isDetailModalVisible}
-        transparent={true}
-        animationType="slide"
-        onRequestClose={() => setIsDetailModalVisible(false)}
+        title={`Chi tiết đơn #${selectedOrder?.id || ""}`}
+        onClose={() => setIsDetailModalVisible(false)}
       >
-        <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
-            <TouchableOpacity
-              style={styles.closeModalBtn}
-              onPress={() => setIsDetailModalVisible(false)}
-            >
-              <MaterialIcons name="close" size={24} color="#555" />
-            </TouchableOpacity>
-
-            <Text style={styles.modalTitle}>CHI TIẾT HÓA ĐƠN</Text>
-            <Text style={styles.modalSubTitle}>Mã đơn: #{selectedOrder?.id}</Text>
             <Text style={styles.modalTime}>{formatDate(selectedOrder?.created_at ?? "")}</Text>
 
             <View style={styles.receiptDivider} />
@@ -257,6 +291,30 @@ export default function HistoryScreen() {
 
             <View style={styles.receiptDivider} />
 
+            {(selectedOrder?.customer_name ||
+              selectedOrder?.customer_phone) && (
+              <View style={styles.customerReceipt}>
+                <View style={styles.customerReceiptIcon}>
+                  <MaterialIcons
+                    name="person"
+                    size={20}
+                    color={colors.primary}
+                  />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.customerReceiptLabel}>Người mua</Text>
+                  <Text style={styles.customerReceiptName}>
+                    {selectedOrder?.customer_name || "Khách lẻ"}
+                  </Text>
+                  {selectedOrder?.customer_phone && (
+                    <Text style={styles.customerReceiptPhone}>
+                      {selectedOrder.customer_phone}
+                    </Text>
+                  )}
+                </View>
+              </View>
+            )}
+
             <View style={styles.receiptRow}>
               <Text style={styles.receiptLabel}>Tổng cộng:</Text>
               <Text style={styles.receiptTotalAmount}>
@@ -272,7 +330,7 @@ export default function HistoryScreen() {
               return (
                 <View style={styles.receiptRow}>
                   <Text style={styles.receiptLabel}>Lợi nhuận:</Text>
-                  <Text style={[styles.receiptTotalAmount, { color: "#28a745" }]}>
+                  <Text style={[styles.receiptTotalAmount, { color: colors.success }]}>
                     {formatCurrency(profit)}
                   </Text>
                 </View>
@@ -291,7 +349,7 @@ export default function HistoryScreen() {
               <View
                 style={[
                   styles.statusBadgeModal,
-                  { backgroundColor: selectedOrder?.status === "completed" ? "#4CAF50" : "#F44336" },
+                  { backgroundColor: selectedOrder?.status === "completed" ? colors.success : colors.danger },
                 ]}
               >
                 <Text style={styles.statusTextModal}>
@@ -306,7 +364,7 @@ export default function HistoryScreen() {
                   style={[styles.modalActionBtn, styles.btnCancelOrder]}
                   onPress={handleCancelOrder}
                 >
-                  <MaterialIcons name="delete-forever" size={22} color="#fff" />
+                  <MaterialIcons name="delete-forever" size={22} color={colors.surface} />
                   <Text style={styles.btnCancelOrderText}>HỦY ĐƠN HÀNG</Text>
                 </TouchableOpacity>
               )}
@@ -318,8 +376,7 @@ export default function HistoryScreen() {
               </TouchableOpacity>
             </View>
           </View>
-        </View>
-      </Modal>
+      </BottomSheet>
     </View>
   );
 }
@@ -328,117 +385,135 @@ export default function HistoryScreen() {
 // PHẦN CSS (STYLESHEET)
 // ==========================================
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: "#F5F5F5",
+  container: { flex: 1, backgroundColor: colors.background },
+  summaryCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginHorizontal: spacing.xl,
+    marginBottom: spacing.md,
+    padding: spacing.lg,
+    borderRadius: radius.lg,
+    backgroundColor: colors.ink,
   },
+  summaryLabel: { color: colors.borderStrong, fontSize: 11, fontWeight: "700" },
+  summaryValue: { color: colors.surface, fontSize: 22, fontWeight: "800", marginTop: spacing.xs },
+  summaryCount: { alignItems: "flex-end" },
+  summaryCountValue: { color: colors.accent, fontSize: 22, fontWeight: "900" },
+  summaryCountLabel: { color: colors.borderStrong, fontSize: 10, marginTop: 1 },
   filterBar: {
     flexDirection: "row",
-    backgroundColor: "#fff",
-    padding: 8,
-    gap: 6,
-    borderBottomWidth: 1,
-    borderBottomColor: "#eee",
+    marginHorizontal: spacing.xl,
+    backgroundColor: colors.surfaceMuted,
+    padding: spacing.xs,
+    gap: spacing.xs,
+    borderRadius: radius.md,
   },
   filterTab: {
     flex: 1,
     paddingVertical: 8,
     alignItems: "center",
-    borderRadius: 8,
-    backgroundColor: "#f0f2f5",
+    borderRadius: radius.sm,
   },
-  filterTabActive: {
-    backgroundColor: "#2e64e5",
-  },
+  filterTabActive: { backgroundColor: colors.surface, ...shadow.card },
   filterTabText: {
     fontSize: 12,
-    fontWeight: "600",
-    color: "#555",
+    fontWeight: "700",
+    color: colors.textMuted,
   },
-  filterTabTextActive: {
-    color: "#fff",
-  },
-  listContainer: {
-    padding: 15,
-  },
+  filterTabTextActive: { color: colors.primary },
+  listContainer: { padding: spacing.xl },
   card: {
-    backgroundColor: "#FFF",
-    borderRadius: 12,
-    padding: 15,
-    marginBottom: 15,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 4,
-    elevation: 3, // Bóng đổ cho Android
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: colors.surface,
+    borderRadius: radius.lg,
+    padding: spacing.md,
+    marginBottom: spacing.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    ...shadow.card,
   },
+  orderIcon: {
+    width: 46,
+    height: 46,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: radius.md,
+    backgroundColor: colors.primarySoft,
+    marginRight: spacing.md,
+  },
+  orderIconCancelled: { backgroundColor: colors.dangerSoft },
+  orderContent: { flex: 1 },
   cardHeader: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    marginBottom: 10,
   },
   orderId: {
-    fontSize: 16,
-    fontWeight: "bold",
-    color: "#333",
+    fontSize: 14,
+    fontWeight: "800",
+    color: colors.ink,
   },
   orderDate: {
-    fontSize: 14,
-    color: "#666",
+    fontSize: 11,
+    color: colors.textMuted,
   },
+  orderMeta: { flexDirection: "row", alignItems: "center", marginTop: spacing.xs },
+  customerMeta: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 3,
+    marginTop: spacing.xs,
+  },
+  customerMetaText: {
+    flex: 1,
+    color: colors.primary,
+    fontSize: 11,
+    fontWeight: "700",
+  },
+  metaDot: { width: 3, height: 3, borderRadius: radius.pill, backgroundColor: colors.borderStrong, marginHorizontal: spacing.sm },
   divider: {
     height: 1,
-    backgroundColor: "#EEEEEE",
+    backgroundColor: colors.border,
     marginBottom: 10,
   },
-  cardBody: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-  },
   totalAmount: {
-    fontSize: 18,
-    fontWeight: "bold",
-    color: "#E53935", // Màu đỏ cho nổi bật số tiền
-    marginBottom: 4,
+    fontSize: 17,
+    fontWeight: "800",
+    color: colors.primary,
+    marginTop: 3,
   },
   paymentMethod: {
-    fontSize: 13,
-    color: "#757575",
+    fontSize: 11,
+    color: colors.textMuted,
   },
   statusBadge: {
-    paddingVertical: 6,
-    paddingHorizontal: 12,
-    borderRadius: 20,
+    paddingVertical: 4,
+    paddingHorizontal: 8,
+    borderRadius: radius.pill,
   },
   statusText: {
-    color: "#FFF",
-    fontSize: 12,
-    fontWeight: "bold",
+    fontSize: 10,
+    fontWeight: "800",
   },
   emptyContainer: {
     flex: 1,
     justifyContent: "center",
-    alignItems: "center",
+    padding: spacing.xl,
   },
   emptyText: {
     fontSize: 16,
-    color: "#999",
+    color: colors.textMuted,
   },
   modalOverlay: {
     flex: 1,
-    backgroundColor: "rgba(0,0,0,0.5)",
+    backgroundColor: colors.overlay,
     justifyContent: "center",
     alignItems: "center",
   },
   modalContent: {
-    width: "85%",
-    backgroundColor: "#fff",
-    borderRadius: 15,
-    padding: 20,
-    maxHeight: "80%",
-    position: "relative",
+    width: "100%",
   },
   closeModalBtn: {
     position: "absolute",
@@ -451,29 +526,29 @@ const styles = StyleSheet.create({
     fontSize: 18,
     fontWeight: "bold",
     textAlign: "center",
-    color: "#333",
+    color: colors.ink,
     marginTop: 10,
   },
   modalSubTitle: {
     textAlign: "center",
     fontSize: 15,
     fontWeight: "600",
-    color: "#555",
+    color: colors.text,
     marginTop: 5,
   },
   modalTime: {
-    textAlign: "center",
-    color: "#888",
+    textAlign: "left",
+    color: colors.textMuted,
     fontSize: 13,
-    marginTop: 2,
+    marginBottom: spacing.sm,
   },
   receiptDivider: {
     height: 1,
-    backgroundColor: "#eee",
+    backgroundColor: colors.border,
     marginVertical: 15,
     borderStyle: "dashed",
     borderWidth: 1,
-    borderColor: "#ccc",
+    borderColor: colors.borderStrong,
   },
   receiptItems: {
     maxHeight: 200,
@@ -487,17 +562,17 @@ const styles = StyleSheet.create({
   receiptItemName: {
     fontSize: 15,
     fontWeight: "500",
-    color: "#333",
+    color: colors.ink,
   },
   receiptItemSubText: {
     fontSize: 13,
-    color: "#888",
+    color: colors.textMuted,
     marginTop: 2,
   },
   receiptItemTotal: {
     fontSize: 15,
     fontWeight: "bold",
-    color: "#333",
+    color: colors.ink,
   },
   receiptRow: {
     flexDirection: "row",
@@ -505,27 +580,60 @@ const styles = StyleSheet.create({
     alignItems: "center",
     marginBottom: 10,
   },
+  customerReceipt: {
+    flexDirection: "row",
+    alignItems: "center",
+    padding: spacing.md,
+    marginBottom: spacing.md,
+    borderRadius: radius.lg,
+    backgroundColor: colors.primarySoft,
+  },
+  customerReceiptIcon: {
+    width: 38,
+    height: 38,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: radius.pill,
+    backgroundColor: colors.surface,
+    marginRight: spacing.md,
+  },
+  customerReceiptLabel: {
+    color: colors.textMuted,
+    fontSize: 11,
+  },
+  customerReceiptName: {
+    color: colors.ink,
+    fontSize: 14,
+    fontWeight: "800",
+    marginTop: 1,
+  },
+  customerReceiptPhone: {
+    color: colors.primary,
+    fontSize: 12,
+    fontWeight: "700",
+    marginTop: 2,
+  },
   receiptLabel: {
     fontSize: 15,
-    color: "#666",
+    color: colors.textMuted,
   },
   receiptValue: {
     fontSize: 15,
     fontWeight: "500",
-    color: "#333",
+    color: colors.ink,
   },
   receiptTotalAmount: {
     fontSize: 20,
-    fontWeight: "bold",
-    color: "#E53935",
+    fontWeight: "800",
+    color: colors.primary,
   },
   statusBadgeModal: {
     paddingVertical: 4,
     paddingHorizontal: 10,
-    borderRadius: 12,
+    borderRadius: radius.pill,
   },
   statusTextModal: {
-    color: "#FFF",
+    color: colors.surface,
     fontSize: 12,
     fontWeight: "bold",
   },
@@ -538,27 +646,27 @@ const styles = StyleSheet.create({
   modalActionBtn: {
     flex: 1,
     paddingVertical: 12,
-    borderRadius: 8,
+    borderRadius: radius.md,
     alignItems: "center",
     justifyContent: "center",
     flexDirection: "row",
     gap: 5,
   },
   btnCancelOrder: {
-    backgroundColor: "#d32f2f",
+    backgroundColor: colors.danger,
   },
   btnCancelOrderText: {
-    color: "#fff",
+    color: colors.surface,
     fontWeight: "bold",
     fontSize: 14,
   },
   btnCloseOrder: {
-    backgroundColor: "#f5f5f5",
+    backgroundColor: colors.surfaceMuted,
     borderWidth: 1,
-    borderColor: "#ddd",
+    borderColor: colors.border,
   },
   btnCloseOrderText: {
-    color: "#555",
+    color: colors.text,
     fontWeight: "bold",
     fontSize: 14,
   },

@@ -1,0 +1,77 @@
+
+> app-quan-ly-kho@1.0.0 web
+> expo start --web --port 8081
+
+Starting project at D:\WorkSpace\app-quan-ly-kho
+React Compiler enabled
+Starting Metro Bundler
+Waiting on http://localhost:8081
+Logs for your project will appear below.
+Web node_modules\expo-router\entry.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+λ node_modules\expo-router\node\render.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+Web node_modules\expo-router\entry.js ░░░░░░░░░░░░░░░░  0.0% (0/1)
+λ node_modules\expo-router\node\render.js ░░░░░░░░░░░░░░░░  1.0% (1/1)
+Web node_modules\expo-router\entry.js ▓▓░░░░░░░░░░░░░░ 16.0% ( 4/10)
+λ node_modules\expo-router\node\render.js ░░░░░░░░░░░░░░░░  5.5% ( 10/106)
+Web node_modules\expo-router\entry.js ▓▓▓▓░░░░░░░░░░░░ 25.0% ( 8/20)
+λ node_modules\expo-router\node\render.js ▓░░░░░░░░░░░░░░░  9.1% ( 67/222)
+Web node_modules\expo-router\entry.js ▓▓▓▓░░░░░░░░░░░░ 25.0% (22/58)
+λ node_modules\expo-router\node\render.js ▓▓▓░░░░░░░░░░░░░ 23.9% (175/364)
+Web node_modules\expo-router\entry.js ▓▓▓▓░░░░░░░░░░░░ 25.0% ( 56/209)
+λ node_modules\expo-router\node\render.js ▓▓▓▓▓▓░░░░░░░░░░ 39.9% (295/467)
+Web node_modules\expo-router\entry.js ▓▓▓▓░░░░░░░░░░░░ 31.1% (205/372)
+λ node_modules\expo-router\node\render.js ▓▓▓▓▓▓▓▓▓▓░░░░░░ 64.9% (439/545)
+Web node_modules\expo-router\entry.js ▓▓▓▓▓▓░░░░░░░░░░ 42.7% (290/444)
+λ node_modules\expo-router\node\render.js ▓▓▓▓▓▓▓▓▓▓▓░░░░░ 71.7% (541/639)
+Web node_modules\expo-router\entry.js ▓▓▓▓▓▓▓▓▓▓░░░░░░ 64.7% (509/638)
+λ node_modules\expo-router\node\render.js ▓▓▓▓▓▓▓▓▓▓▓░░░░░ 73.6% (640/746)
+Web node_modules\expo-router\entry.js ▓▓▓▓▓▓▓▓▓▓▓▓░░░░ 75.5% (635/731)
+λ node_modules\expo-router\node\render.js ▓▓▓▓▓▓▓▓▓▓▓▓▓▓░░ 89.8% (767/871)
+Web node_modules\expo-router\entry.js ▓▓▓▓▓▓▓▓▓▓▓▓▓░░░ 87.2% (767/855)
+λ node_modules\expo-router\node\render.js ▓▓▓▓▓▓▓▓▓▓▓▓▓▓░░ 89.8% (887/968)
+Web node_modules\expo-router\entry.js ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓░ 95.7% (895/917)
+λ node_modules\expo-router\node\render.js ▓▓▓▓▓▓▓▓▓▓▓▓▓▓░░ 93.0% (1056/1095)
+λ Bundling failed 43806ms node_modules\expo-router\node\render.js (1132 modules)
+
+Metro error: Unable to resolve module ./wa-sqlite/wa-sqlite.wasm from D:\WorkSpace\app-quan-ly-kho\node_modules\expo-sqlite\web\worker.ts: 
+
+None of these files exist:
+  * node_modules\expo-sqlite\web\wa-sqlite\wa-sqlite.wasm(.web.ts|.ts|.web.tsx|.tsx|.web.js|.js|.web.jsx|.jsx|.web.json|.json|.web.cjs|.cjs|.web.mjs|.mjs|.web.scss|.scss|.web.sass|.sass|.web.css|.css)
+  * node_modules\expo-sqlite\web\wa-sqlite\wa-sqlite.wasm
+[0m [90m 20 |[39m [36mimport[39m [33mWaSQLiteFactory[39m [36mfrom[39m [32m'./wa-sqlite/wa-sqlite'[39m[33m;[39m
+ [90m 21 |[39m [90m// @ts-expect-error wasm module is not typed[39m
+[31m[1m>[22m[39m[90m 22 |[39m [36mimport[39m wasmModule [36mfrom[39m [32m'./wa-sqlite/wa-sqlite.wasm'[39m[33m;[39m
+ [90m    |[39m                         [31m[1m^[22m[39m
+ [90m 23 |[39m [36mimport[39m {
+ [90m 24 |[39m   type [33mSQLiteWorkerMessage[39m[33m,[39m
+ [90m 25 |[39m   type [33mSQLiteWorkerMessageType[39m[33m,[39m[0m
+
+Import stack:
+
+ node_modules\expo-sqlite\web\worker.ts
+ | import "./wa-sqlite/wa-sqlite.wasm"
+
+ node_modules\expo-sqlite\web\SQLiteModule.ts
+ | import "./worker"
+
+ node_modules\expo-sqlite\build\ExpoSQLite.web.js
+ | import "../web/SQLiteModule"
+
+ node_modules\expo-sqlite\build\SQLiteDatabase.js
+ | import "./ExpoSQLite"
+
+ node_modules\expo-sqlite\build\index.js
+ | import "./SQLiteDatabase"
+
+ app\_layout.tsx
+ | import "expo-sqlite"
+
+ app (require.context)
+
+
+Call Stack
+  <unknown> (node_modules\expo-sqlite\web\worker.ts)
+Web node_modules\expo-router\entry.js ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓░ 99.4% (922/925)
+Web Bundled 44785ms node_modules\expo-router\entry.js (925 modules)
+Web Bundled 2998ms .expo\static-tmp\_error.js (323 modules)
+ LOG  [web] Logs will appear in the browser console

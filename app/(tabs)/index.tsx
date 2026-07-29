@@ -1,12 +1,11 @@
 import { MaterialIcons } from "@expo/vector-icons";
 import { useFocusEffect } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Alert,
   FlatList,
   Image,
-  Modal,
   ScrollView,
   StyleSheet,
   Text,
@@ -14,10 +13,16 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
+import { BottomSheet } from "@/components/ui/bottom-sheet";
+import { EmptyState } from "@/components/ui/empty-state";
+import { PageHeader } from "@/components/ui/page-header";
+import { colors, radius, shadow, spacing } from "@/src/theme";
 
 interface CartItem {
+  cart_key: string;
   id: number;
   name: string;
+  size: string | null;
   price: number;
   image_uri: string | null;
   quantity: number;
@@ -43,19 +48,17 @@ export default function POSScreen() {
   const [categoryProducts, setCategoryProducts] = useState<any[]>([]);
 
   const [isInvoiceVisible, setIsInvoiceVisible] = useState(false);
+  const [isCartVisible, setIsCartVisible] = useState(false);
   const [transactionTime, setTransactionTime] = useState("");
   const [paymentMethod, setPaymentMethod] = useState<"cash" | "transfer">("cash");
+  const [customerName, setCustomerName] = useState("");
+  const [customerPhone, setCustomerPhone] = useState("");
+  const [sizeProduct, setSizeProduct] = useState<any | null>(null);
+  const recommendationsRef = useRef<FlatList<any>>(null);
+  const recommendationIndex = useRef(0);
+  const recommendationDirection = useRef(1);
 
-  useFocusEffect(
-    useCallback(() => {
-      loadInitialData();
-      setSearchQuery("");
-      setSearchResults(null);
-      setSelectedCategory(null);
-    }, []),
-  );
-
-  const loadInitialData = async () => {
+  const loadInitialData = useCallback(async () => {
     try {
       const cats = await db.getAllAsync("SELECT * FROM Categories ORDER BY id DESC");
       setCategories(cats);
@@ -73,7 +76,44 @@ export default function POSScreen() {
     } catch (err) {
       console.error("Lỗi load initial data:", err);
     }
-  };
+  }, [db]);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadInitialData();
+      setSearchQuery("");
+      setSearchResults(null);
+      setSelectedCategory(null);
+    }, [loadInitialData]),
+  );
+
+  useEffect(() => {
+    recommendationIndex.current = 0;
+    recommendationDirection.current = 1;
+    if (bestSellers.length <= 1) return;
+
+    const timer = setInterval(() => {
+      let next =
+        recommendationIndex.current + recommendationDirection.current;
+
+      if (next >= bestSellers.length) {
+        recommendationDirection.current = -1;
+        next = bestSellers.length - 2;
+      } else if (next < 0) {
+        recommendationDirection.current = 1;
+        next = 1;
+      }
+
+      recommendationIndex.current = next;
+      recommendationsRef.current?.scrollToIndex({
+        index: next,
+        animated: true,
+        viewPosition: 0.08,
+      });
+    }, 2800);
+
+    return () => clearInterval(timer);
+  }, [bestSellers.length]);
 
   const handleSearch = async (text: string) => {
     setSearchQuery(text);
@@ -102,64 +142,116 @@ export default function POSScreen() {
     }
   };
 
+  const getProductSizes = (product: any) =>
+    (["S", "M", "L"] as const)
+      .map((label) => ({
+        label,
+        price: product[`price_${label.toLowerCase()}`],
+      }))
+      .filter((option) => option.price != null);
+
+  const addVariantToCart = (
+    product: any,
+    size: string | null,
+    unitPrice: number,
+  ) => {
+    if (product.quantity <= 0) {
+      Alert.alert("Hết hàng", "Sản phẩm này hiện không còn trong kho!");
+      return;
+    }
+
+    const cartKey = `${product.id}-${size ?? "default"}`;
+    setCart((prevCart) => {
+      const totalProductQuantity = prevCart
+        .filter((item) => item.id === product.id)
+        .reduce((sum, item) => sum + item.quantity, 0);
+      if (totalProductQuantity >= product.quantity) {
+        Alert.alert(
+          "Giới hạn",
+          `Trong kho chỉ còn ${product.quantity} sản phẩm!`,
+        );
+        return prevCart;
+      }
+
+      const existingItem = prevCart.find(
+        (item) => item.cart_key === cartKey,
+      );
+      if (existingItem) {
+        return prevCart.map((item) =>
+          item.cart_key === cartKey
+            ? { ...item, quantity: item.quantity + 1 }
+            : item,
+        );
+      }
+
+      return [
+        ...prevCart,
+        {
+          cart_key: cartKey,
+          id: product.id,
+          name: product.name,
+          size,
+          price: unitPrice,
+          image_uri: product.image_uri,
+          quantity: 1,
+          max_quantity: product.quantity,
+          import_price: product.import_price || 0,
+        },
+      ];
+    });
+    setSizeProduct(null);
+  };
+
   const addToCart = (product: any) => {
     if (product.quantity <= 0) {
       Alert.alert("Hết hàng", "Sản phẩm này hiện không còn trong kho!");
       return;
     }
 
-    setCart((prevCart) => {
-      const existingItem = prevCart.find((item) => item.id === product.id);
-      if (existingItem) {
-        if (existingItem.quantity >= product.quantity) {
-          Alert.alert("Giới hạn", `Trong kho chỉ còn ${product.quantity} sản phẩm!`);
-          return prevCart;
-        }
-        return prevCart.map((item) =>
-          item.id === product.id
-            ? { ...item, quantity: item.quantity + 1 }
-            : item,
-        );
-      } else {
-        return [
-          ...prevCart,
-          {
-            id: product.id,
-            name: product.name,
-            price: product.price,
-            image_uri: product.image_uri,
-            quantity: 1,
-            max_quantity: product.quantity,
-            import_price: product.import_price || 0,
-          },
-        ];
-      }
-    });
+    const sizes = getProductSizes(product);
+    if (sizes.length > 0) {
+      setSizeProduct(product);
+      return;
+    }
+    addVariantToCart(product, null, product.price);
   };
 
-  const decreaseQuantity = (productId: number) => {
+  const decreaseQuantity = (cartKey: string) => {
     setCart((prevCart) => {
-      const existingItem = prevCart.find((item) => item.id === productId);
+      const existingItem = prevCart.find((item) => item.cart_key === cartKey);
       if (existingItem && existingItem.quantity > 1) {
         return prevCart.map((item) =>
-          item.id === productId
+          item.cart_key === cartKey
             ? { ...item, quantity: item.quantity - 1 }
             : item,
         );
-      } else {
-        return prevCart.filter((item) => item.id !== productId);
       }
+      return prevCart.filter((item) => item.cart_key !== cartKey);
     });
   };
 
-  const increaseQuantity = (productId: number) => {
-    setCart((prevCart) =>
-      prevCart.map((item) =>
-        item.id === productId
+  const increaseQuantity = (cartKey: string) => {
+    setCart((prevCart) => {
+      const selected = prevCart.find((item) => item.cart_key === cartKey);
+      if (!selected) return prevCart;
+
+      const totalProductQuantity = prevCart
+        .filter((item) => item.id === selected.id)
+        .reduce((sum, item) => sum + item.quantity, 0);
+      if (totalProductQuantity >= selected.max_quantity) {
+        Alert.alert(
+          "Giới hạn",
+          `Trong kho chỉ còn ${selected.max_quantity} sản phẩm!`,
+        );
+        return prevCart;
+      }
+
+      return prevCart.map((item) =>
+        item.cart_key === cartKey
           ? { ...item, quantity: item.quantity + 1 }
           : item,
-      ),
-    );
+      );
+    });
   };
 
   const totalAmount = cart.reduce(
@@ -175,39 +267,70 @@ export default function POSScreen() {
     setTransactionTime(
       `${pad(now.getHours())}:${pad(now.getMinutes())} - ${pad(now.getDate())}/${pad(now.getMonth() + 1)}/${now.getFullYear()}`,
     );
+    setIsCartVisible(false);
     setIsInvoiceVisible(true);
   };
 
   const confirmCheckout = async () => {
     try {
-      // Kiểm tra tồn kho thực tế trước khi lưu
-      for (const item of cart) {
-        const product = await db.getFirstAsync<{ quantity: number }>(
-          "SELECT quantity FROM Products WHERE id = ?",
-          [item.id],
-        );
-        if (!product || product.quantity < item.quantity) {
-          Alert.alert("Lỗi", `Sản phẩm ${item.name} không còn đủ số lượng trong kho!`);
-          return;
-        }
-      }
-
       const now = new Date();
       const pad = (n: number) => n.toString().padStart(2, "0");
       // Store as ISO datetime so SQLite strftime() works for grouping
       const isoString = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
 
       await db.withTransactionAsync(async () => {
+        const requestedByProduct = cart.reduce<Record<number, number>>(
+          (totals, item) => {
+            totals[item.id] = (totals[item.id] ?? 0) + item.quantity;
+            return totals;
+          },
+          {},
+        );
+
+        // Kiểm tra tổng số lượng của mọi size trước khi lưu.
+        for (const [productId, requestedQuantity] of Object.entries(
+          requestedByProduct,
+        )) {
+          const product = await db.getFirstAsync<{ quantity: number }>(
+            "SELECT quantity FROM Products WHERE id = ?",
+            [Number(productId)],
+          );
+          if (!product || product.quantity < requestedQuantity) {
+            const item = cart.find(
+              (cartItem) => cartItem.id === Number(productId),
+            );
+            throw new Error(
+              `Sản phẩm ${item?.name ?? ""} không còn đủ số lượng trong kho!`,
+            );
+          }
+        }
+
         const orderResult = await db.runAsync(
-          "INSERT INTO Orders (created_at, total_amount, status, payment_method) VALUES (?, ?, ?, ?)",
-          [isoString, totalAmount, "completed", paymentMethod],
+          `INSERT INTO Orders
+            (created_at, total_amount, status, payment_method, customer_name, customer_phone)
+           VALUES (?, ?, ?, ?, ?, ?)`,
+          [
+            isoString,
+            totalAmount,
+            "completed",
+            paymentMethod,
+            customerName.trim() || null,
+            customerPhone.trim() || null,
+          ],
         );
         const orderId = orderResult.lastInsertRowId;
 
         for (const item of cart) {
           await db.runAsync(
             "INSERT INTO Order_Items (order_id, product_id, product_name_at_sale, quantity, price_at_sale, import_price_per_item) VALUES (?, ?, ?, ?, ?, ?)",
-            [orderId, item.id, item.name, item.quantity, item.price, item.import_price],
+            [
+              orderId,
+              item.id,
+              item.size ? `${item.name} - Size ${item.size}` : item.name,
+              item.quantity,
+              item.price,
+              item.import_price,
+            ],
           );
           await db.runAsync(
             "UPDATE Products SET quantity = quantity - ? WHERE id = ?",
@@ -219,6 +342,8 @@ export default function POSScreen() {
       setIsInvoiceVisible(false);
       setCart([]);
       setPaymentMethod("cash");
+      setCustomerName("");
+      setCustomerPhone("");
       await loadInitialData();
 
       if (selectedCategory) {
@@ -226,15 +351,22 @@ export default function POSScreen() {
       }
 
       Alert.alert("Thành công", "Đã lưu hóa đơn thành công!");
-    } catch (error) {
+    } catch (error: any) {
       console.log("Lỗi lưu hóa đơn:", error);
-      Alert.alert("Lỗi", "Không thể hoàn tất giao dịch.");
+      Alert.alert("Lỗi", error.message || "Không thể hoàn tất giao dịch.");
     }
   };
 
   const renderProductCard = ({ item }: { item: any }) => {
     const isOutOfStock = item.quantity <= 0;
-    const isLowStock = item.quantity > 0 && item.quantity <= 5;
+    const isLowStock =
+      item.quantity > 0 &&
+      item.quantity <= (item.low_stock_threshold ?? 5);
+    const configuredSizes = getProductSizes(item);
+    const displayedPrice =
+      configuredSizes.length > 0
+        ? Math.min(...configuredSizes.map((option) => Number(option.price)))
+        : item.price;
     return (
       <TouchableOpacity
         style={[styles.productCard, isOutOfStock && styles.productCardDisabled]}
@@ -245,13 +377,16 @@ export default function POSScreen() {
           <Image source={{ uri: item.image_uri }} style={styles.productImage} />
         ) : (
           <View style={[styles.productImage, styles.noImage]}>
-            <MaterialIcons name="image" size={30} color="#ccc" />
+            <MaterialIcons name="image" size={30} color={colors.borderStrong} />
           </View>
         )}
         <Text style={styles.productName} numberOfLines={1}>
           {item.name}
         </Text>
-        <Text style={styles.productPrice}>{formatPrice(item.price)}đ</Text>
+        <Text style={styles.productPrice}>
+          {configuredSizes.length > 0 ? "Từ " : ""}
+          {formatPrice(displayedPrice)}đ
+        </Text>
         {isOutOfStock ? (
           <Text style={styles.outOfStockText}>Hết hàng</Text>
         ) : isLowStock ? (
@@ -265,11 +400,16 @@ export default function POSScreen() {
 
   return (
     <View style={styles.container}>
+      <PageHeader
+        title="Bán hàng"
+        subtitle="Chọn sản phẩm và tạo đơn nhanh"
+        icon="point-of-sale"
+      />
       <View style={styles.searchContainer}>
         <MaterialIcons
           name="search"
           size={24}
-          color="#888"
+          color={colors.textMuted}
           style={styles.searchIcon}
         />
         <TextInput
@@ -280,13 +420,14 @@ export default function POSScreen() {
         />
         {searchQuery.length > 0 && (
           <TouchableOpacity onPress={() => handleSearch("")}>
-            <MaterialIcons name="close" size={24} color="#888" />
+            <MaterialIcons name="close" size={22} color={colors.textMuted} />
           </TouchableOpacity>
         )}
       </View>
 
       <ScrollView
         style={styles.mainContent}
+        contentContainerStyle={cart.length > 0 ? styles.mainContentWithCart : undefined}
         showsVerticalScrollIndicator={false}
       >
         {searchResults !== null ? (
@@ -295,9 +436,11 @@ export default function POSScreen() {
               Kết quả tìm kiếm ({searchResults.length})
             </Text>
             {searchResults.length === 0 ? (
-              <Text style={styles.emptyText}>
-                Không có sản phẩm nào phù hợp.
-              </Text>
+              <EmptyState
+                icon="search-off"
+                title="Không tìm thấy sản phẩm"
+                description="Thử tìm bằng tên khác hoặc kiểm tra lại từ khóa."
+              />
             ) : (
               <FlatList
                 data={searchResults}
@@ -314,16 +457,17 @@ export default function POSScreen() {
               style={styles.backButton}
               onPress={() => setSelectedCategory(null)}
             >
-              <MaterialIcons name="arrow-back" size={24} color="#2e64e5" />
+              <MaterialIcons name="arrow-back" size={22} color={colors.primary} />
               <Text style={styles.backButtonText}>
                 Quay lại / {selectedCategory.name}
               </Text>
             </TouchableOpacity>
 
             {categoryProducts.length === 0 ? (
-              <Text style={styles.emptyText}>
-                Chưa có sản phẩm trong loại này.
-              </Text>
+              <EmptyState
+                title="Danh mục đang trống"
+                description="Thêm sản phẩm mới từ tab Sản phẩm."
+              />
             ) : (
               <FlatList
                 data={categoryProducts}
@@ -337,56 +481,121 @@ export default function POSScreen() {
         ) : (
           <>
             <View style={styles.section}>
-              <Text style={styles.sectionTitle}>🔥 Bán Chạy Nhất</Text>
+              <View style={styles.sectionHeading}>
+                <View>
+                  <Text style={styles.sectionTitle}>Gợi ý hôm nay</Text>
+                  <Text style={styles.sectionCaption}>Chạm để thêm nhanh vào giỏ</Text>
+                </View>
+                <MaterialIcons name="auto-awesome" size={20} color={colors.accent} />
+              </View>
               {bestSellers.length === 0 ? (
-                <Text style={styles.emptyText}>Chưa có dữ liệu bán hàng.</Text>
+                <EmptyState
+                  icon="trending-up"
+                  title="Chưa có dữ liệu bán hàng"
+                  description="Sản phẩm nổi bật sẽ xuất hiện sau khi có đơn đầu tiên."
+                />
               ) : (
                 <FlatList
+                  ref={recommendationsRef}
                   horizontal
                   showsHorizontalScrollIndicator={false}
                   data={bestSellers}
                   keyExtractor={(item) => item.id.toString()}
                   renderItem={renderProductCard}
                   contentContainerStyle={{ gap: 10 }}
+                  getItemLayout={(_, index) => ({
+                    length: 168,
+                    offset: 168 * index,
+                    index,
+                  })}
+                  onScrollToIndexFailed={({ index }) => {
+                    recommendationsRef.current?.scrollToOffset({
+                      offset: index * 160,
+                      animated: true,
+                    });
+                  }}
                 />
               )}
             </View>
 
             <View style={styles.section}>
-              <Text style={styles.sectionTitle}>Danh Mục Sản Phẩm</Text>
-              <View style={styles.categoryGrid}>
+              <View style={styles.sectionHeading}>
+                <View>
+                  <Text style={styles.sectionTitle}>Danh mục</Text>
+                  <Text style={styles.sectionCaption}>Chọn nhóm đồ uống</Text>
+                </View>
+              </View>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.categoryGrid}
+              >
                 {categories.map((cat) => (
                   <TouchableOpacity
                     key={cat.id}
                     style={styles.categoryCard}
                     onPress={() => handleSelectCategory(cat)}
                   >
-                    <MaterialIcons name="category" size={30} color="#2e64e5" />
-                    <Text style={styles.categoryName} numberOfLines={1}>
+                    {cat.image_uri ? (
+                      <Image source={{ uri: cat.image_uri }} style={styles.categoryImage} />
+                    ) : (
+                      <View style={styles.categoryIcon}>
+                        <MaterialIcons name="category" size={24} color={colors.primary} />
+                      </View>
+                    )}
+                    <Text style={styles.categoryName} numberOfLines={2}>
                       {cat.name}
                     </Text>
                   </TouchableOpacity>
                 ))}
                 {categories.length === 0 && (
-                  <Text style={styles.emptyText}>
-                    Hãy thêm loại sản phẩm ở Tab Phân Loại.
-                  </Text>
+                  <EmptyState
+                    icon="create-new-folder"
+                    title="Chưa có danh mục"
+                    description="Tạo danh mục ở tab Danh mục để sắp xếp sản phẩm."
+                  />
                 )}
-              </View>
+              </ScrollView>
             </View>
           </>
         )}
       </ScrollView>
 
-      {/* GIỎ HÀNG */}
+      {/* THANH GIỎ HÀNG NỔI */}
       {cart.length > 0 && (
-        <View style={styles.cartContainer}>
-          <Text style={styles.cartTitle}>Giỏ hàng ({totalItems} món)</Text>
+        <TouchableOpacity
+          style={styles.cartSummaryBar}
+          onPress={() => setIsCartVisible(true)}
+          activeOpacity={0.9}
+        >
+          <View style={styles.cartSummaryIcon}>
+            <MaterialIcons name="shopping-bag" size={22} color={colors.surface} />
+            <View style={styles.cartSummaryBadge}>
+              <Text style={styles.cartSummaryBadgeText}>{totalItems}</Text>
+            </View>
+          </View>
+          <View style={styles.cartSummaryCopy}>
+            <Text style={styles.cartSummaryLabel}>Giỏ hàng</Text>
+            <Text style={styles.cartSummaryAmount}>{formatPrice(totalAmount)}đ</Text>
+          </View>
+          <View style={styles.cartSummaryAction}>
+            <Text style={styles.cartSummaryActionText}>Xem giỏ</Text>
+            <MaterialIcons name="arrow-forward" size={18} color={colors.primary} />
+          </View>
+        </TouchableOpacity>
+      )}
 
+      <BottomSheet
+        visible={isCartVisible}
+        title={`Giỏ hàng · ${totalItems} món`}
+        onClose={() => setIsCartVisible(false)}
+      >
+        <View style={styles.cartContainer}>
           <FlatList
             data={cart}
-            keyExtractor={(item) => item.id.toString()}
-            style={{ maxHeight: 180 }}
+            keyExtractor={(item) => item.cart_key}
+            style={{ maxHeight: 300 }}
+            showsVerticalScrollIndicator={false}
             renderItem={({ item }) => (
               <View style={styles.cartItem}>
                 {item.image_uri ? (
@@ -396,7 +605,7 @@ export default function POSScreen() {
                   />
                 ) : (
                   <View style={[styles.cartItemImage, styles.noImage]}>
-                    <MaterialIcons name="image" size={20} color="#ccc" />
+                    <MaterialIcons name="image" size={20} color={colors.borderStrong} />
                   </View>
                 )}
 
@@ -404,6 +613,9 @@ export default function POSScreen() {
                   <Text style={styles.cartItemName} numberOfLines={1}>
                     {item.name}
                   </Text>
+                  {item.size && (
+                    <Text style={styles.cartItemSize}>Size {item.size}</Text>
+                  )}
                   <Text style={styles.cartItemPriceUnit}>
                     {formatPrice(item.price)}đ
                   </Text>
@@ -411,17 +623,17 @@ export default function POSScreen() {
 
                 <View style={styles.cartAction}>
                   <TouchableOpacity
-                    onPress={() => decreaseQuantity(item.id)}
+                    onPress={() => decreaseQuantity(item.cart_key)}
                     style={styles.btnAction}
                   >
-                    <MaterialIcons name="remove" size={20} color="#fff" />
+                    <MaterialIcons name="remove" size={18} color={colors.primary} />
                   </TouchableOpacity>
                   <Text style={styles.cartItemQuantity}>{item.quantity}</Text>
                   <TouchableOpacity
-                    onPress={() => increaseQuantity(item.id)}
+                    onPress={() => increaseQuantity(item.cart_key)}
                     style={styles.btnAction}
                   >
-                    <MaterialIcons name="add" size={20} color="#fff" />
+                    <MaterialIcons name="add" size={18} color={colors.primary} />
                   </TouchableOpacity>
                 </View>
 
@@ -434,27 +646,25 @@ export default function POSScreen() {
 
           <View style={styles.checkoutSection}>
             <View>
-              <Text style={styles.totalText}>Tổng cộng:</Text>
+              <Text style={styles.totalText}>Tổng thanh toán</Text>
               <Text style={styles.totalAmount}>
                 {formatPrice(totalAmount)}đ
               </Text>
             </View>
             <TouchableOpacity style={styles.checkoutBtn} onPress={openInvoice}>
-              <Text style={styles.checkoutBtnText}>THANH TOÁN</Text>
+              <Text style={styles.checkoutBtnText}>Thanh toán</Text>
             </TouchableOpacity>
           </View>
         </View>
-      )}
+      </BottomSheet>
 
-      {/* MODAL HÓA ĐƠN */}
-      <Modal
+      <BottomSheet
         visible={isInvoiceVisible}
-        animationType="slide"
-        transparent={true}
+        title="Xác nhận thanh toán"
+        onClose={() => setIsInvoiceVisible(false)}
+        scrollable
       >
-        <View style={styles.modalOverlay}>
-          <View style={styles.invoiceContainer}>
-            <Text style={styles.invoiceHeader}>HÓA ĐƠN BÁN HÀNG</Text>
+        <View style={styles.invoiceContainer}>
             <Text style={styles.invoiceTime}>{transactionTime}</Text>
 
             <Text style={styles.invoiceBigTotal}>
@@ -463,20 +673,42 @@ export default function POSScreen() {
 
             <View style={styles.invoiceDivider} />
 
-            <ScrollView style={styles.invoiceItems}>
+            <View style={styles.invoiceItems}>
               {cart.map((item) => (
-                <View key={item.id} style={styles.invoiceItemRow}>
+                <View key={item.cart_key} style={styles.invoiceItemRow}>
                   <Text style={styles.invoiceItemName}>
-                    {item.name} (x{item.quantity})
+                    {item.name}
+                    {item.size ? ` · Size ${item.size}` : ""} (x
+                    {item.quantity})
                   </Text>
                   <Text style={styles.invoiceItemPrice}>
                     {formatPrice(item.price * item.quantity)}đ
                   </Text>
                 </View>
               ))}
-            </ScrollView>
+            </View>
 
             <View style={styles.invoiceDivider} />
+
+            <Text style={styles.customerTitle}>
+              Thông tin người mua (không bắt buộc)
+            </Text>
+            <View style={styles.customerInputRow}>
+              <TextInput
+                style={styles.customerInput}
+                value={customerName}
+                onChangeText={setCustomerName}
+                placeholder="Tên người mua"
+                returnKeyType="next"
+              />
+              <TextInput
+                style={styles.customerInput}
+                value={customerPhone}
+                onChangeText={setCustomerPhone}
+                placeholder="Số điện thoại"
+                keyboardType="phone-pad"
+              />
+            </View>
 
             <Text style={styles.paymentLabel}>Phương thức thanh toán</Text>
             <View style={styles.paymentMethodContainer}>
@@ -490,7 +722,7 @@ export default function POSScreen() {
                 <MaterialIcons
                   name="payments"
                   size={24}
-                  color={paymentMethod === "cash" ? "#fff" : "#555"}
+                  color={paymentMethod === "cash" ? colors.primary : colors.textMuted}
                 />
                 <Text
                   style={[
@@ -512,7 +744,7 @@ export default function POSScreen() {
                 <MaterialIcons
                   name="account-balance"
                   size={24}
-                  color={paymentMethod === "transfer" ? "#fff" : "#555"}
+                  color={paymentMethod === "transfer" ? colors.primary : colors.textMuted}
                 />
                 <Text
                   style={[
@@ -536,122 +768,245 @@ export default function POSScreen() {
                 style={[styles.invoiceBtn, styles.btnDone]}
                 onPress={confirmCheckout}
               >
-                <Text style={styles.btnDoneText}>Xong</Text>
+                <Text style={styles.btnDoneText}>Hoàn tất</Text>
               </TouchableOpacity>
             </View>
-          </View>
         </View>
-      </Modal>
+      </BottomSheet>
+
+      <BottomSheet
+        visible={sizeProduct !== null}
+        title={sizeProduct ? `Chọn size · ${sizeProduct.name}` : "Chọn size"}
+        onClose={() => setSizeProduct(null)}
+      >
+        <View style={styles.sizePickerContent}>
+          <Text style={styles.sizePickerHint}>
+            Mỗi size có thể có mức giá riêng.
+          </Text>
+          {sizeProduct &&
+            getProductSizes(sizeProduct).map((option) => (
+              <TouchableOpacity
+                key={option.label}
+                style={styles.sizeOption}
+                onPress={() =>
+                  addVariantToCart(
+                    sizeProduct,
+                    option.label,
+                    Number(option.price),
+                  )
+                }
+              >
+                <View style={styles.sizeOptionBadge}>
+                  <Text style={styles.sizeOptionBadgeText}>
+                    {option.label}
+                  </Text>
+                </View>
+                <Text style={styles.sizeOptionText}>
+                  Size {option.label}
+                </Text>
+                <Text style={styles.sizeOptionPrice}>
+                  {formatPrice(Number(option.price))}đ
+                </Text>
+                <MaterialIcons
+                  name="add-circle"
+                  size={24}
+                  color={colors.primary}
+                />
+              </TouchableOpacity>
+            ))}
+        </View>
+      </BottomSheet>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: "#f4f6f8" },
+  container: { flex: 1, backgroundColor: colors.background },
   searchContainer: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#fff",
-    margin: 15,
-    paddingHorizontal: 15,
-    borderRadius: 10,
-    elevation: 2,
-    height: 50,
+    backgroundColor: colors.surface,
+    marginHorizontal: spacing.xl,
+    marginBottom: spacing.xl,
+    paddingHorizontal: spacing.lg,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    height: 52,
+    ...shadow.card,
   },
-  searchIcon: { marginRight: 10 },
-  searchInput: { flex: 1, fontSize: 16 },
+  searchIcon: { marginRight: spacing.sm },
+  searchInput: { flex: 1, fontSize: 15, color: colors.text },
 
-  mainContent: { flex: 1, paddingHorizontal: 15 },
-  section: { marginBottom: 25 },
+  mainContent: { flex: 1, paddingHorizontal: spacing.xl },
+  mainContentWithCart: { paddingBottom: 88 },
+  section: { marginBottom: spacing.xxxl },
+  sectionHeading: {
+    minHeight: 46,
+    flexDirection: "row",
+    alignItems: "flex-start",
+    justifyContent: "space-between",
+    marginBottom: spacing.md,
+  },
   sectionTitle: {
     fontSize: 18,
-    fontWeight: "bold",
-    marginBottom: 15,
-    color: "#333",
+    lineHeight: 24,
+    fontWeight: "800",
+    color: colors.ink,
+    letterSpacing: -0.2,
   },
-  emptyText: { color: "#888", fontStyle: "italic" },
+  sectionCaption: {
+    color: colors.textMuted,
+    fontSize: 12,
+    lineHeight: 17,
+    marginTop: 1,
+  },
+  emptyText: { color: colors.textMuted },
 
   backButton: {
     flexDirection: "row",
     alignItems: "center",
-    marginBottom: 15,
-    backgroundColor: "#eef2ff",
-    padding: 10,
-    borderRadius: 8,
+    marginBottom: spacing.lg,
+    backgroundColor: colors.primarySoft,
+    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.pill,
     alignSelf: "flex-start",
   },
   backButtonText: {
-    color: "#2e64e5",
-    fontSize: 16,
-    fontWeight: "bold",
-    marginLeft: 5,
+    color: colors.primary,
+    fontSize: 14,
+    fontWeight: "700",
+    marginLeft: spacing.xs,
   },
 
-  categoryGrid: { flexDirection: "row", flexWrap: "wrap", gap: 15 },
+  categoryGrid: { flexDirection: "row", gap: spacing.md, paddingRight: spacing.xl },
   categoryCard: {
-    width: "47%",
-    backgroundColor: "#fff",
-    padding: 20,
-    borderRadius: 12,
+    width: 86,
     alignItems: "center",
-    elevation: 2,
+  },
+  categoryIcon: {
+    width: 66,
+    height: 66,
+    borderRadius: radius.pill,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: colors.primarySoft,
+    borderWidth: 1,
+    borderColor: colors.surfaceStrong,
+  },
+  categoryImage: {
+    width: 66,
+    height: 66,
+    borderRadius: radius.pill,
+    backgroundColor: colors.surfaceMuted,
+    borderWidth: 2,
+    borderColor: colors.surface,
   },
   categoryName: {
-    marginTop: 10,
-    fontSize: 16,
-    fontWeight: "600",
-    color: "#444",
+    marginTop: spacing.sm,
+    fontSize: 12,
+    lineHeight: 16,
+    fontWeight: "700",
+    color: colors.ink,
+    textAlign: "center",
   },
 
   productCard: {
     width: 150,
-    backgroundColor: "#fff",
-    margin: 5,
-    borderRadius: 10,
-    padding: 10,
-    alignItems: "center",
-    elevation: 2,
+    backgroundColor: colors.surface,
+    margin: spacing.xs,
+    borderRadius: radius.lg,
+    padding: spacing.md,
+    alignItems: "flex-start",
+    borderWidth: 1,
+    borderColor: colors.border,
+    ...shadow.card,
   },
   productCardDisabled: { opacity: 0.6 },
-  productImage: { width: 70, height: 70, borderRadius: 10, marginBottom: 10 },
+  productImage: { width: "100%", height: 108, borderRadius: radius.md, marginBottom: spacing.md },
   noImage: {
-    backgroundColor: "#eee",
+    backgroundColor: colors.surfaceMuted,
     justifyContent: "center",
     alignItems: "center",
   },
-  productName: { fontSize: 15, fontWeight: "bold", textAlign: "center" },
+  productName: { fontSize: 15, fontWeight: "700", color: colors.ink },
   productPrice: {
-    fontSize: 14,
-    color: "#e52e2e",
-    fontWeight: "bold",
-    marginTop: 5,
+    fontSize: 15,
+    color: colors.primary,
+    fontWeight: "800",
+    marginTop: spacing.xs,
   },
-  productStock: { fontSize: 12, color: "#666", marginTop: 3 },
+  productStock: { fontSize: 12, color: colors.textMuted, marginTop: 3 },
   outOfStockText: {
     fontSize: 12,
-    color: "#ff4d4d",
+    color: colors.danger,
     fontWeight: "bold",
     marginTop: 3,
   },
   lowStockText: {
     fontSize: 12,
-    color: "#ffa500",
+    color: colors.warning,
     fontWeight: "bold",
     marginTop: 3,
   },
 
   cartContainer: {
-    backgroundColor: "#fff",
-    borderTopWidth: 1,
-    borderColor: "#ddd",
-    padding: 15,
-    elevation: 15,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: -3 },
-    shadowOpacity: 0.1,
-    shadowRadius: 5,
+    paddingBottom: spacing.xs,
   },
-  cartTitle: { fontSize: 16, fontWeight: "bold", marginBottom: 10 },
+  cartSummaryBar: {
+    position: "absolute",
+    left: spacing.xl,
+    right: spacing.xl,
+    bottom: spacing.md,
+    height: 64,
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.lg,
+    backgroundColor: colors.ink,
+    ...shadow.raised,
+  },
+  cartSummaryIcon: {
+    width: 42,
+    height: 42,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: radius.md,
+    backgroundColor: colors.primary,
+  },
+  cartSummaryBadge: {
+    position: "absolute",
+    top: -5,
+    right: -5,
+    minWidth: 20,
+    height: 20,
+    paddingHorizontal: 4,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: radius.pill,
+    backgroundColor: colors.accent,
+    borderWidth: 2,
+    borderColor: colors.ink,
+  },
+  cartSummaryBadgeText: {
+    color: colors.ink,
+    fontSize: 10,
+    fontWeight: "900",
+  },
+  cartSummaryCopy: { flex: 1, marginLeft: spacing.md },
+  cartSummaryLabel: { color: colors.borderStrong, fontSize: 11, fontWeight: "700" },
+  cartSummaryAmount: { color: colors.surface, fontSize: 18, fontWeight: "800", marginTop: 1 },
+  cartSummaryAction: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.xs,
+    paddingVertical: 9,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.pill,
+    backgroundColor: colors.surface,
+  },
+  cartSummaryActionText: { color: colors.primary, fontSize: 12, fontWeight: "800" },
   cartItem: {
     flexDirection: "row",
     alignItems: "center",
@@ -661,21 +1016,28 @@ const styles = StyleSheet.create({
 
   cartItemImage: { width: 40, height: 40, borderRadius: 6, marginRight: 10 },
   cartItemInfo: { flex: 1, justifyContent: "center" },
-  cartItemName: { fontSize: 15, fontWeight: "500" },
-  cartItemPriceUnit: { fontSize: 12, color: "#888", marginTop: 2 },
+  cartItemName: { fontSize: 15, fontWeight: "700", color: colors.text },
+  cartItemSize: {
+    alignSelf: "flex-start",
+    color: colors.primary,
+    fontSize: 11,
+    fontWeight: "800",
+    marginTop: 2,
+  },
+  cartItemPriceUnit: { fontSize: 12, color: colors.textMuted, marginTop: 2 },
 
   cartAction: {
     flexDirection: "row",
     alignItems: "center",
     marginHorizontal: 10,
   },
-  btnAction: { backgroundColor: "#2e64e5", borderRadius: 5, padding: 2 },
-  cartItemQuantity: { marginHorizontal: 10, fontSize: 16, fontWeight: "bold" },
+  btnAction: { backgroundColor: colors.primarySoft, borderRadius: radius.sm, padding: 5 },
+  cartItemQuantity: { marginHorizontal: 10, fontSize: 15, fontWeight: "800", color: colors.ink },
   cartItemPrice: {
     width: 80,
     textAlign: "right",
     fontWeight: "bold",
-    color: "#e52e2e",
+    color: colors.primary,
     fontSize: 15,
   },
 
@@ -686,57 +1048,42 @@ const styles = StyleSheet.create({
     marginTop: 10,
     paddingTop: 10,
     borderTopWidth: 1,
-    borderColor: "#eee",
+    borderColor: colors.border,
   },
-  totalText: { fontSize: 14, color: "#666" },
-  totalAmount: { fontSize: 22, fontWeight: "bold", color: "#e52e2e" },
+  totalText: { fontSize: 13, color: colors.textMuted },
+  totalAmount: { fontSize: 24, fontWeight: "800", color: colors.ink, letterSpacing: -0.4 },
   checkoutBtn: {
-    backgroundColor: "#28a745",
-    paddingVertical: 12,
-    paddingHorizontal: 25,
-    borderRadius: 8,
+    backgroundColor: colors.primary,
+    paddingVertical: 13,
+    paddingHorizontal: spacing.xxl,
+    borderRadius: radius.md,
   },
-  checkoutBtnText: { color: "#fff", fontSize: 16, fontWeight: "bold" },
+  checkoutBtnText: { color: colors.surface, fontSize: 15, fontWeight: "800" },
 
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: "rgba(0,0,0,0.5)",
-    justifyContent: "center",
-    alignItems: "center",
-  },
   invoiceContainer: {
-    width: "85%",
-    backgroundColor: "#fff",
-    borderRadius: 15,
-    padding: 20,
-    maxHeight: "80%",
-  },
-  invoiceHeader: {
-    fontSize: 20,
-    fontWeight: "bold",
-    textAlign: "center",
-    color: "#333",
+    width: "100%",
+    paddingBottom: spacing.xs,
   },
   invoiceTime: {
     textAlign: "center",
-    color: "#888",
+    color: colors.textMuted,
     marginBottom: 20,
     fontSize: 13,
   },
   invoiceBigTotal: {
-    fontSize: 36,
-    fontWeight: "bold",
+    fontSize: 34,
+    fontWeight: "800",
     textAlign: "center",
-    color: "#e52e2e",
+    color: colors.primary,
     marginBottom: 20,
   },
   invoiceDivider: {
     height: 1,
-    backgroundColor: "#eee",
+    backgroundColor: colors.border,
     marginVertical: 15,
     borderStyle: "dashed",
     borderWidth: 1,
-    borderColor: "#ccc",
+    borderColor: colors.borderStrong,
   },
   invoiceItems: { flexGrow: 0 },
   invoiceItemRow: {
@@ -744,8 +1091,28 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     marginBottom: 10,
   },
-  invoiceItemName: { flex: 1, fontSize: 15, color: "#444" },
-  invoiceItemPrice: { fontSize: 15, fontWeight: "bold", color: "#333" },
+  invoiceItemName: { flex: 1, fontSize: 15, color: colors.text },
+  invoiceItemPrice: { fontSize: 15, fontWeight: "700", color: colors.ink },
+  customerTitle: {
+    color: colors.text,
+    fontSize: 14,
+    fontWeight: "800",
+    marginBottom: spacing.sm,
+  },
+  customerInputRow: {
+    gap: spacing.sm,
+    marginBottom: spacing.lg,
+  },
+  customerInput: {
+    height: 48,
+    paddingHorizontal: spacing.md,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: radius.md,
+    backgroundColor: colors.surface,
+    color: colors.text,
+    fontSize: 14,
+  },
   invoiceActions: {
     flexDirection: "row",
     justifyContent: "space-between",
@@ -754,20 +1121,20 @@ const styles = StyleSheet.create({
   invoiceBtn: {
     flex: 1,
     padding: 15,
-    borderRadius: 8,
+    borderRadius: radius.md,
     alignItems: "center",
     marginHorizontal: 5,
   },
-  btnCancel: { backgroundColor: "#f4f6f8" },
-  btnCancelText: { color: "#ff4d4d", fontWeight: "bold", fontSize: 16 },
-  btnDone: { backgroundColor: "#2e64e5" },
-  btnDoneText: { color: "#fff", fontWeight: "bold", fontSize: 16 },
+  btnCancel: { backgroundColor: colors.dangerSoft },
+  btnCancelText: { color: colors.danger, fontWeight: "700", fontSize: 15 },
+  btnDone: { backgroundColor: colors.primary },
+  btnDoneText: { color: colors.surface, fontWeight: "800", fontSize: 15 },
 
   // Thêm style cho phần chọn phương thức thanh toán
   paymentLabel: {
     fontSize: 16,
     fontWeight: "600",
-    color: "#444",
+    color: colors.text,
     marginBottom: 12,
     textAlign: "center",
   },
@@ -782,23 +1149,67 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "#f0f2f5",
+    backgroundColor: colors.surfaceMuted,
     paddingVertical: 14,
-    borderRadius: 10,
+    borderRadius: radius.md,
     gap: 8,
     borderWidth: 1.5,
     borderColor: "transparent",
   },
   paymentBtnActive: {
-    backgroundColor: "#2e64e5",
-    borderColor: "#2e64e5",
+    backgroundColor: colors.primarySoft,
+    borderColor: colors.primary,
   },
   paymentBtnText: {
     fontSize: 15,
     fontWeight: "600",
-    color: "#555",
+    color: colors.textMuted,
   },
   paymentBtnTextActive: {
-    color: "#fff",
+    color: colors.primary,
+  },
+  sizePickerContent: {
+    gap: spacing.sm,
+    paddingBottom: spacing.sm,
+  },
+  sizePickerHint: {
+    color: colors.textMuted,
+    fontSize: 13,
+    marginBottom: spacing.xs,
+  },
+  sizeOption: {
+    minHeight: 62,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.md,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.lg,
+    backgroundColor: colors.surfaceMuted,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  sizeOptionBadge: {
+    width: 38,
+    height: 38,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: radius.pill,
+    backgroundColor: colors.primarySoft,
+  },
+  sizeOptionBadgeText: {
+    color: colors.primary,
+    fontSize: 16,
+    fontWeight: "900",
+  },
+  sizeOptionText: {
+    flex: 1,
+    color: colors.ink,
+    fontSize: 15,
+    fontWeight: "700",
+  },
+  sizeOptionPrice: {
+    color: colors.primary,
+    fontSize: 15,
+    fontWeight: "800",
   },
 });

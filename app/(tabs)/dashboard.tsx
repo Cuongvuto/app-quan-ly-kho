@@ -3,19 +3,27 @@ import { useSQLiteContext } from "expo-sqlite";
 import React, { useCallback, useState } from "react";
 import {
     ActivityIndicator,
-    Dimensions,
+    Alert,
     ScrollView,
     StyleSheet,
     Text,
     TouchableOpacity,
+    useWindowDimensions,
     View,
 } from "react-native";
 import { BarChart } from "react-native-chart-kit";
-
-const screenWidth = Dimensions.get("window").width;
+import { MaterialIcons } from "@expo/vector-icons";
+import { EmptyState } from "@/components/ui/empty-state";
+import { PageHeader } from "@/components/ui/page-header";
+import { colors, radius, shadow, spacing } from "@/src/theme";
+import {
+  createAndShareBackup,
+  pickAndRestoreBackup,
+} from "@/src/services/backupService";
 
 export default function Dashboard() {
   const db = useSQLiteContext();
+  const { width: screenWidth } = useWindowDimensions();
   const [chartData, setChartData] = useState<number[]>([]);
   const [profitChartData, setProfitChartData] = useState<number[]>([]);
   const [labels, setLabels] = useState<string[]>([]);
@@ -28,6 +36,7 @@ export default function Dashboard() {
   );
   const [displayType, setDisplayType] = useState<"revenue" | "profit">("revenue");
   const [isLoading, setIsLoading] = useState(true);
+  const [backupBusy, setBackupBusy] = useState(false);
 
   const periods = [
     { label: "Ngày", value: "day" },
@@ -36,7 +45,7 @@ export default function Dashboard() {
     { label: "Năm", value: "year" },
   ];
 
-  const loadData = async () => {
+  const loadData = useCallback(async () => {
     try {
       setIsLoading(true);
 
@@ -102,39 +111,89 @@ export default function Dashboard() {
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [db, period]);
 
   useFocusEffect(
     useCallback(() => {
       loadData();
-    }, [period]),
+    }, [loadData]),
   );
 
   const formatCurrency = (num: number) => num.toLocaleString("vi-VN") + " đ";
 
+  const handleCreateBackup = async () => {
+    try {
+      setBackupBusy(true);
+      await createAndShareBackup(db);
+    } catch (error: any) {
+      Alert.alert(
+        "Không thể sao lưu",
+        error?.message || "Vui lòng thử lại.",
+      );
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
+  const handleRestoreBackup = () => {
+    Alert.alert(
+      "Khôi phục dữ liệu?",
+      "Dữ liệu hiện tại sẽ được thay bằng dữ liệu trong file backup. Hãy xuất một bản sao trước khi tiếp tục.",
+      [
+        { text: "Hủy", style: "cancel" },
+        {
+          text: "Chọn file",
+          style: "destructive",
+          onPress: async () => {
+            try {
+              setBackupBusy(true);
+              const restored = await pickAndRestoreBackup(db);
+              if (restored) {
+                await loadData();
+                Alert.alert(
+                  "Đã khôi phục",
+                  "Dữ liệu và hình ảnh đã được nhập thành công.",
+                );
+              }
+            } catch (error: any) {
+              Alert.alert(
+                "Không thể khôi phục",
+                error?.message || "File backup bị lỗi hoặc không hợp lệ.",
+              );
+            } finally {
+              setBackupBusy(false);
+            }
+          },
+        },
+      ],
+    );
+  };
+
   const chartConfig = {
-    backgroundGradientFrom: "#fff",
-    backgroundGradientTo: "#fff",
+    backgroundGradientFrom: colors.surface,
+    backgroundGradientTo: colors.surface,
     decimalPlaces: 0,
     color: (opacity = 1) => displayType === "revenue"
-      ? `rgba(46, 100, 229, ${opacity})` // #2e64e5
-      : `rgba(40, 167, 69, ${opacity})`, // #28a745
-    labelColor: (opacity = 1) => `rgba(85, 85, 85, ${opacity})`,
+      ? `rgba(8, 126, 139, ${opacity})`
+      : `rgba(39, 122, 182, ${opacity})`,
+    labelColor: (opacity = 1) => `rgba(89, 118, 123, ${opacity})`,
     style: {
       borderRadius: 16,
     },
     propsForDots: {
       r: "6",
       strokeWidth: "2",
-      stroke: "#ffa726",
+      stroke: colors.warning,
     },
   };
 
   return (
-    <ScrollView style={styles.container}>
-      <View style={styles.header}>
-        <Text style={styles.title}>Báo cáo Thống kê</Text>
-      </View>
+    <ScrollView style={styles.container} showsVerticalScrollIndicator={false}>
+      <PageHeader
+        title="Báo cáo"
+        subtitle="Theo dõi hiệu quả kinh doanh"
+        icon="insights"
+      />
 
       <View style={styles.periodContainer}>
         {periods.map((p) => (
@@ -161,33 +220,45 @@ export default function Dashboard() {
       {isLoading ? (
         <ActivityIndicator
           size="large"
-          color="#2e64e5"
+          color={colors.primary}
           style={{ margin: 50 }}
         />
-      ) : chartData.length === 0 ? (
-        <Text style={styles.empty}>Chưa có dữ liệu doanh thu.</Text>
       ) : (
         <>
-          <View style={styles.statsRow}>
-            <View style={styles.statCard}>
-              <Text style={styles.statLabel}>Tổng doanh thu</Text>
-              <Text style={styles.statValue}>
-                {formatCurrency(totalRevenue)}
+          <View style={styles.revenueHero}>
+            <View style={styles.revenueHeroTop}>
+              <View style={styles.revenueIcon}>
+                <MaterialIcons name="waterfall-chart" size={23} color={colors.surface} />
+              </View>
+              <Text style={styles.revenuePeriod}>
+                {periods.find((item) => item.value === period)?.label}
               </Text>
             </View>
-            <View style={styles.statCard}>
-              <Text style={styles.statLabel}>Tổng lợi nhuận</Text>
-              <Text style={[styles.statValue, { color: "#28a745" }]}>
-                {formatCurrency(totalProfit)}
+            <Text style={styles.revenueLabel}>Tổng doanh thu</Text>
+            <Text style={styles.revenueValue}>{formatCurrency(totalRevenue)}</Text>
+            <View style={styles.revenueFooter}>
+              <MaterialIcons name="trending-up" size={16} color={colors.accent} />
+              <Text style={styles.revenueFooterText}>
+                {totalOrders} đơn đã hoàn tất
               </Text>
             </View>
-            <View style={styles.statCard}>
-              <Text style={styles.statLabel}>Số đơn</Text>
-              <Text style={[styles.statValue, { color: "#333" }]}>{totalOrders}</Text>
+          </View>
+
+          <View style={styles.secondaryStatsRow}>
+            <View style={styles.miniStat}>
+              <MaterialIcons name="savings" size={19} color={colors.success} />
+              <Text style={styles.miniStatLabel}>Lợi nhuận</Text>
+              <Text style={styles.miniStatValue} numberOfLines={1}>{formatCurrency(totalProfit)}</Text>
             </View>
-            <View style={styles.statCard}>
-              <Text style={styles.statLabel}>Trung bình/đơn</Text>
-              <Text style={[styles.statValue, { color: "#007bff" }]}>{formatCurrency(avgOrder)}</Text>
+            <View style={styles.miniStat}>
+              <MaterialIcons name="receipt-long" size={19} color={colors.info} />
+              <Text style={styles.miniStatLabel}>Số đơn</Text>
+              <Text style={styles.miniStatValue}>{totalOrders}</Text>
+            </View>
+            <View style={styles.miniStat}>
+              <MaterialIcons name="calculate" size={19} color={colors.warning} />
+              <Text style={styles.miniStatLabel}>Trung bình</Text>
+              <Text style={styles.miniStatValue} numberOfLines={1}>{formatCurrency(avgOrder)}</Text>
             </View>
           </View>
 
@@ -226,8 +297,17 @@ export default function Dashboard() {
             </TouchableOpacity>
           </View>
 
-          <View style={styles.chartBox}>
-            <BarChart
+          {chartData.length === 0 ? (
+            <View style={styles.empty}>
+              <EmptyState
+                icon="insert-chart-outlined"
+                title="Chưa có dữ liệu biểu đồ"
+                description="Hoàn tất một vài đơn hàng để bắt đầu theo dõi xu hướng."
+              />
+            </View>
+          ) : (
+            <View style={styles.chartBox}>
+              <BarChart
               data={{
                 labels: labels,
                 datasets: [
@@ -236,8 +316,8 @@ export default function Dashboard() {
                   },
                 ],
               }}
-              width={screenWidth - 32}
-              height={320}
+              width={Math.max(screenWidth - 72, 280)}
+              height={300}
               yAxisLabel=""
               yAxisSuffix=""
               chartConfig={chartConfig}
@@ -245,105 +325,284 @@ export default function Dashboard() {
               fromZero
               showBarTops
               showValuesOnTopOfBars
-              style={{ borderRadius: 12 }}
-            />
-          </View>
+              style={{ borderRadius: radius.md }}
+              />
+            </View>
+          )}
         </>
       )}
+
+      <View style={styles.backupSection}>
+        <View style={styles.backupHeading}>
+          <View style={styles.backupIcon}>
+            <MaterialIcons
+              name="cloud-sync"
+              size={24}
+              color={colors.primary}
+            />
+          </View>
+          <View style={styles.backupCopy}>
+            <Text style={styles.backupTitle}>Sao lưu & chuyển máy</Text>
+            <Text style={styles.backupDescription}>
+              Xuất một file gồm sản phẩm, đơn hàng và hình ảnh. Bạn có thể lưu
+              file lên Drive hoặc gửi qua Zalo.
+            </Text>
+          </View>
+        </View>
+
+        <TouchableOpacity
+          style={styles.backupPrimaryButton}
+          onPress={handleCreateBackup}
+          disabled={backupBusy}
+        >
+          {backupBusy ? (
+            <ActivityIndicator size="small" color={colors.surface} />
+          ) : (
+            <MaterialIcons
+              name="ios-share"
+              size={20}
+              color={colors.surface}
+            />
+          )}
+          <Text style={styles.backupPrimaryText}>Xuất bản sao lưu</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={styles.backupSecondaryButton}
+          onPress={handleRestoreBackup}
+          disabled={backupBusy}
+        >
+          <MaterialIcons
+            name="restore"
+            size={20}
+            color={colors.primary}
+          />
+          <Text style={styles.backupSecondaryText}>Khôi phục từ file</Text>
+        </TouchableOpacity>
+      </View>
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: "#f8f9fa" },
-  header: {
-    backgroundColor: "#2e64e5",
-    padding: 20,
-    alignItems: "center",
-  },
-  title: { fontSize: 24, fontWeight: "700", color: "#fff" },
+  container: { flex: 1, backgroundColor: colors.background },
   periodContainer: {
     flexDirection: "row",
-    flexWrap: "wrap",
-    justifyContent: "center",
-    padding: 12,
-    backgroundColor: "#fff",
+    marginHorizontal: spacing.xl,
+    padding: spacing.xs,
+    backgroundColor: colors.surfaceMuted,
+    borderRadius: radius.md,
+    marginBottom: spacing.lg,
   },
   periodBtn: {
-    paddingVertical: 8,
-    paddingHorizontal: 18,
-    margin: 6,
-    borderRadius: 20,
-    backgroundColor: "#f0f2f5",
+    flex: 1,
+    paddingVertical: 9,
+    alignItems: "center",
+    borderRadius: radius.sm,
   },
-  periodBtnActive: { backgroundColor: "#2e64e5" },
-  periodText: { fontSize: 14, color: "#555", fontWeight: "600" },
-  periodTextActive: { color: "#fff" },
+  periodBtnActive: { backgroundColor: colors.surface, ...shadow.card },
+  periodText: { fontSize: 13, color: colors.textMuted, fontWeight: "700" },
+  periodTextActive: { color: colors.primary },
+  revenueHero: {
+    marginHorizontal: spacing.xl,
+    padding: spacing.xl,
+    borderRadius: radius.xl,
+    backgroundColor: colors.ink,
+    overflow: "hidden",
+  },
+  revenueHeroTop: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  revenueIcon: {
+    width: 42,
+    height: 42,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: radius.md,
+    backgroundColor: colors.primary,
+  },
+  revenuePeriod: {
+    color: colors.ink,
+    fontSize: 11,
+    fontWeight: "800",
+    paddingHorizontal: spacing.md,
+    paddingVertical: 6,
+    borderRadius: radius.pill,
+    backgroundColor: colors.accent,
+  },
+  revenueLabel: {
+    color: colors.borderStrong,
+    fontSize: 12,
+    fontWeight: "700",
+    marginTop: spacing.xl,
+  },
+  revenueValue: {
+    color: colors.surface,
+    fontSize: 30,
+    lineHeight: 38,
+    fontWeight: "900",
+    letterSpacing: -0.8,
+    marginTop: 2,
+  },
+  revenueFooter: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.xs,
+    marginTop: spacing.md,
+  },
+  revenueFooterText: { color: colors.borderStrong, fontSize: 11, fontWeight: "600" },
+  secondaryStatsRow: {
+    flexDirection: "row",
+    marginHorizontal: spacing.lg,
+    marginTop: spacing.sm,
+  },
+  miniStat: {
+    flex: 1,
+    minWidth: 0,
+    margin: spacing.xs,
+    padding: spacing.md,
+    borderRadius: radius.lg,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  miniStatLabel: {
+    color: colors.textMuted,
+    fontSize: 10,
+    marginTop: spacing.sm,
+  },
+  miniStatValue: {
+    color: colors.ink,
+    fontSize: 13,
+    fontWeight: "800",
+    marginTop: 2,
+  },
   statsRow: {
     flexDirection: "row",
-    justifyContent: "space-around",
-    padding: 16,
+    paddingHorizontal: spacing.md,
+    paddingTop: spacing.lg,
     flexWrap: "wrap",
   },
   statCard: {
-    backgroundColor: "#fff",
-    padding: 16,
-    borderRadius: 12,
-    alignItems: "center",
-    margin: 8,
+    backgroundColor: colors.surface,
+    padding: spacing.lg,
+    borderRadius: radius.lg,
+    alignItems: "flex-start",
+    margin: spacing.sm,
     width: "45%",
-    shadowColor: "#000",
-    shadowOpacity: 0.08,
-    shadowRadius: 8,
-    elevation: 3,
+    minHeight: 138,
+    borderWidth: 1,
+    borderColor: colors.border,
+    ...shadow.card,
   },
-  statLabel: { fontSize: 13, color: "#666", marginBottom: 6 },
-  statValue: { fontSize: 20, fontWeight: "700", color: "#e52e2e" },
+  statIcon: { width: 38, height: 38, borderRadius: radius.md, alignItems: "center", justifyContent: "center", marginBottom: spacing.md },
+  statLabel: { fontSize: 12, color: colors.textMuted, marginBottom: spacing.xs },
+  statValue: { fontSize: 18, fontWeight: "800", color: colors.primary, letterSpacing: -0.3 },
   chartBox: {
-    backgroundColor: "#fff",
-    margin: 16,
-    padding: 16,
-    borderRadius: 12,
-    shadowColor: "#000",
-    shadowOpacity: 0.08,
-    shadowRadius: 8,
-    elevation: 3,
+    backgroundColor: colors.surface,
+    margin: spacing.xl,
+    padding: spacing.lg,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    overflow: "hidden",
+    ...shadow.card,
   },
   empty: {
-    textAlign: "center",
-    fontSize: 18,
-    color: "#888",
-    marginTop: 100,
+    padding: spacing.xl,
+    marginTop: spacing.xxl,
   },
   toggleContainer: {
     flexDirection: "row",
-    justifyContent: "center",
-    marginHorizontal: 16,
-    marginBottom: 8,
-    backgroundColor: "#e4e6eb",
-    borderRadius: 8,
-    padding: 3,
+    marginHorizontal: spacing.xl,
+    marginTop: spacing.sm,
+    backgroundColor: colors.surfaceMuted,
+    borderRadius: radius.md,
+    padding: spacing.xs,
   },
   toggleBtn: {
     flex: 1,
     paddingVertical: 10,
     alignItems: "center",
-    borderRadius: 6,
+    borderRadius: radius.sm,
   },
   toggleBtnActive: {
-    backgroundColor: "#fff",
-    elevation: 2,
-    shadowColor: "#000",
-    shadowOpacity: 0.1,
-    shadowRadius: 2,
-    shadowOffset: { width: 0, height: 1 },
+    backgroundColor: colors.surface,
+    ...shadow.card,
   },
   toggleText: {
     fontSize: 14,
     fontWeight: "600",
-    color: "#555",
+    color: colors.textMuted,
   },
   toggleTextActive: {
-    color: "#333",
+    color: colors.primary,
+  },
+  backupSection: {
+    marginHorizontal: spacing.xl,
+    marginBottom: 120,
+    padding: spacing.lg,
+    borderRadius: radius.xl,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    ...shadow.card,
+  },
+  backupHeading: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    marginBottom: spacing.lg,
+  },
+  backupIcon: {
+    width: 46,
+    height: 46,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: radius.md,
+    backgroundColor: colors.primarySoft,
+    marginRight: spacing.md,
+  },
+  backupCopy: { flex: 1 },
+  backupTitle: {
+    color: colors.ink,
+    fontSize: 16,
+    fontWeight: "800",
+  },
+  backupDescription: {
+    color: colors.textMuted,
+    fontSize: 12,
+    lineHeight: 18,
+    marginTop: spacing.xs,
+  },
+  backupPrimaryButton: {
+    minHeight: 48,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: spacing.sm,
+    borderRadius: radius.md,
+    backgroundColor: colors.primary,
+  },
+  backupPrimaryText: {
+    color: colors.surface,
+    fontSize: 14,
+    fontWeight: "800",
+  },
+  backupSecondaryButton: {
+    minHeight: 46,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: spacing.sm,
+    borderRadius: radius.md,
+    marginTop: spacing.sm,
+    backgroundColor: colors.primarySoft,
+  },
+  backupSecondaryText: {
+    color: colors.primary,
+    fontSize: 14,
+    fontWeight: "800",
   },
 });

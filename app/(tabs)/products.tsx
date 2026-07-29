@@ -1,14 +1,20 @@
 import { MaterialIcons } from "@expo/vector-icons";
 import { Picker } from "@react-native-picker/picker";
 import * as ImagePicker from "expo-image-picker";
-import { Stack, useFocusEffect } from "expo-router";
+import { useFocusEffect } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
 import React, { useCallback, useState } from "react";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { saveImagePermanently, deleteImage } from "../../src/utils/imageHelper";
+import { BottomSheet } from "@/components/ui/bottom-sheet";
+import { EmptyState } from "@/components/ui/empty-state";
+import { FloatingActionButton } from "@/components/ui/floating-action-button";
+import { PageHeader } from "@/components/ui/page-header";
+import { colors, radius, shadow, spacing } from "@/src/theme";
 import {
   Alert,
   FlatList,
   Image,
-  Modal,
   ScrollView,
   StyleSheet,
   Text,
@@ -24,6 +30,7 @@ const formatPrice = (price: number) => {
 
 export default function ProductsScreen() {
   const db = useSQLiteContext();
+  const insets = useSafeAreaInsets();
 
   // ĐIỀU HƯỚNG MÀN HÌNH: 'list' (danh sách) | 'add' (thêm) | 'edit' (sửa)
   const [currentView, setCurrentView] = useState<"list" | "add" | "edit">(
@@ -41,8 +48,12 @@ export default function ProductsScreen() {
   const [editingId, setEditingId] = useState<number | null>(null);
   const [name, setName] = useState("");
   const [price, setPrice] = useState("");
+  const [priceS, setPriceS] = useState("");
+  const [priceM, setPriceM] = useState("");
+  const [priceL, setPriceL] = useState("");
   const [importPrice, setImportPrice] = useState("");
   const [quantity, setQuantity] = useState("");
+  const [lowStockThreshold, setLowStockThreshold] = useState("5");
   const [categoryId, setCategoryId] = useState<number | null>(null);
   const [imageUri, setImageUri] = useState<string | null>(null);
 
@@ -67,21 +78,14 @@ export default function ProductsScreen() {
     setImportPrice(formatInputPrice(text));
   };
 
-  useFocusEffect(
-    useCallback(() => {
-      loadCategories();
-      loadProducts();
-    }, []),
-  );
-
-  const loadCategories = async () => {
+  const loadCategories = useCallback(async () => {
     const result = await db.getAllAsync<{ id: number; name: string }>(
       "SELECT * FROM Categories ORDER BY id DESC",
     );
     setCategories(result);
-  };
+  }, [db]);
 
-  const loadProducts = async () => {
+  const loadProducts = useCallback(async () => {
     const query = `
       SELECT p.*, c.name as category_name 
       FROM Products p 
@@ -90,7 +94,14 @@ export default function ProductsScreen() {
     `;
     const result = await db.getAllAsync(query);
     setProducts(result);
-  };
+  }, [db]);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadCategories();
+      loadProducts();
+    }, [loadCategories, loadProducts]),
+  );
 
   const [selectedCategoryFilter, setSelectedCategoryFilter] = useState<number | null>(null);
 
@@ -98,9 +109,15 @@ export default function ProductsScreen() {
   const filteredProducts = products.filter((p) => {
     const matchesSearch = p.name.toLowerCase().includes(searchQuery.toLowerCase());
     const matchesCategory = selectedCategoryFilter === null || p.category_id === selectedCategoryFilter;
-    const matchesLowStock = !showLowStockOnly || (p.quantity <= 5);
+    const matchesLowStock =
+      !showLowStockOnly ||
+      p.quantity <= (p.low_stock_threshold ?? 5);
     return matchesSearch && matchesCategory && matchesLowStock;
   });
+  const lowStockCount = products.filter(
+    (product) =>
+      product.quantity <= (product.low_stock_threshold ?? 5),
+  ).length;
 
   // ----- XỬ LÝ HÌNH ẢNH -----
   const takePhoto = async () => {
@@ -140,8 +157,12 @@ export default function ProductsScreen() {
   const openAddScreen = () => {
     setName("");
     setPrice("");
+    setPriceS("");
+    setPriceM("");
+    setPriceL("");
     setImportPrice("");
     setQuantity("");
+    setLowStockThreshold("5");
     setImageUri(null);
     setCategoryId(categories.length > 0 ? categories[0].id : null);
     setCurrentView("add");
@@ -152,8 +173,26 @@ export default function ProductsScreen() {
     setEditingId(selectedProduct.id);
     setName(selectedProduct.name);
     setPrice(formatInputPrice(selectedProduct.price.toString()));
+    setPriceS(
+      selectedProduct.price_s == null
+        ? ""
+        : formatInputPrice(selectedProduct.price_s.toString()),
+    );
+    setPriceM(
+      selectedProduct.price_m == null
+        ? ""
+        : formatInputPrice(selectedProduct.price_m.toString()),
+    );
+    setPriceL(
+      selectedProduct.price_l == null
+        ? ""
+        : formatInputPrice(selectedProduct.price_l.toString()),
+    );
     setImportPrice(formatInputPrice((selectedProduct.import_price || 0).toString()));
     setQuantity(selectedProduct.quantity.toString());
+    setLowStockThreshold(
+      (selectedProduct.low_stock_threshold ?? 5).toString(),
+    );
     setCategoryId(selectedProduct.category_id);
     setImageUri(selectedProduct.image_uri);
 
@@ -169,8 +208,13 @@ export default function ProductsScreen() {
   // ----- THAO TÁC DATABASE -----
   const handleSaveProduct = async () => {
     const cleanPrice = price.replace(/[^0-9]/g, "");
+    const cleanPriceS = priceS.replace(/[^0-9]/g, "");
+    const cleanPriceM = priceM.replace(/[^0-9]/g, "");
+    const cleanPriceL = priceL.replace(/[^0-9]/g, "");
     const cleanImportPrice = importPrice.replace(/[^0-9]/g, "");
     const cleanQuantity = quantity.replace(/[^0-9]/g, "");
+    const cleanLowStockThreshold =
+      lowStockThreshold.replace(/[^0-9]/g, "") || "5";
 
     if (!name || !cleanPrice || !cleanQuantity || !cleanImportPrice || categoryId === null) {
       Alert.alert(
@@ -181,29 +225,51 @@ export default function ProductsScreen() {
     }
 
     try {
+      // Save image permanently if selected
+      const finalImageUri = imageUri ? await saveImagePermanently(imageUri) : null;
+
       if (currentView === "add") {
         await db.runAsync(
-          "INSERT INTO Products (name, category_id, image_uri, price, quantity, import_price) VALUES (?, ?, ?, ?, ?, ?)",
+          `INSERT INTO Products
+            (name, category_id, image_uri, price, price_s, price_m, price_l, quantity, import_price, low_stock_threshold)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             name,
             categoryId,
-            imageUri,
+            finalImageUri,
             parseFloat(cleanPrice),
+            cleanPriceS ? parseFloat(cleanPriceS) : null,
+            cleanPriceM ? parseFloat(cleanPriceM) : null,
+            cleanPriceL ? parseFloat(cleanPriceL) : null,
             parseInt(cleanQuantity, 10),
             parseFloat(cleanImportPrice),
+            parseInt(cleanLowStockThreshold, 10),
           ],
         );
         Alert.alert("Thành công", "Đã thêm sản phẩm mới!");
       } else if (currentView === "edit") {
+        // If image was replaced, clean up old permanent image file
+        if (selectedProduct && selectedProduct.image_uri && selectedProduct.image_uri !== finalImageUri) {
+          await deleteImage(selectedProduct.image_uri);
+        }
+
         await db.runAsync(
-          "UPDATE Products SET name = ?, category_id = ?, image_uri = ?, price = ?, quantity = ?, import_price = ? WHERE id = ?",
+          `UPDATE Products
+           SET name = ?, category_id = ?, image_uri = ?, price = ?,
+               price_s = ?, price_m = ?, price_l = ?, quantity = ?,
+               import_price = ?, low_stock_threshold = ?
+           WHERE id = ?`,
           [
             name,
             categoryId,
-            imageUri,
+            finalImageUri,
             parseFloat(cleanPrice),
+            cleanPriceS ? parseFloat(cleanPriceS) : null,
+            cleanPriceM ? parseFloat(cleanPriceM) : null,
+            cleanPriceL ? parseFloat(cleanPriceL) : null,
             parseInt(cleanQuantity, 10),
             parseFloat(cleanImportPrice),
+            parseInt(cleanLowStockThreshold, 10),
             editingId,
           ],
         );
@@ -212,7 +278,7 @@ export default function ProductsScreen() {
 
       loadProducts();
       setCurrentView("list");
-    } catch (error) {
+    } catch {
       Alert.alert("Lỗi", "Không thể lưu sản phẩm.");
     }
   };
@@ -228,6 +294,11 @@ export default function ProductsScreen() {
           style: "destructive",
           onPress: async () => {
             try {
+              // Delete the persistent image from storage if it exists
+              if (selectedProduct && selectedProduct.image_uri) {
+                await deleteImage(selectedProduct.image_uri);
+              }
+
               // Chỉ xóa sản phẩm ở bảng Products, SQLite tự động SET NULL ở Order_Items nhờ foreign key
               await db.runAsync("DELETE FROM Products WHERE id = ?", [
                 selectedProduct.id,
@@ -251,13 +322,12 @@ export default function ProductsScreen() {
   if (currentView === "add" || currentView === "edit") {
     return (
       <View style={styles.container}>
-        <Stack.Screen options={{ headerShown: false }} />
-        <View style={styles.headerForm}>
+        <View style={[styles.headerForm, { paddingTop: Math.max(insets.top, spacing.md) + spacing.xs }]}>
           <TouchableOpacity
             style={styles.backButton}
             onPress={() => setCurrentView("list")}
           >
-            <MaterialIcons name="arrow-back" size={26} color="#2e64e5" />
+            <MaterialIcons name="arrow-back" size={22} color={colors.primary} />
             <Text style={styles.backButtonText}>Quay lại</Text>
           </TouchableOpacity>
           <Text style={styles.headerTitleForm}>
@@ -278,9 +348,9 @@ export default function ProductsScreen() {
               <Image source={{ uri: imageUri }} style={styles.previewImage} />
             ) : (
               <View style={styles.imagePlaceholder}>
-                <MaterialIcons name="add-a-photo" size={40} color="#888" />
-                <Text style={{ color: "#888", marginTop: 5 }}>
-                  Ảnh sản phẩm
+                <MaterialIcons name="add-a-photo" size={34} color={colors.primary} />
+                <Text style={styles.imagePlaceholderText}>
+                  Chọn ảnh sản phẩm
                 </Text>
               </View>
             )}
@@ -305,7 +375,7 @@ export default function ProductsScreen() {
 
           <View style={styles.row}>
             <View style={{ flex: 1, marginRight: 10 }}>
-              <Text style={styles.inputLabel}>Giá bán (đ) *</Text>
+              <Text style={styles.inputLabel}>Giá bán mặc định (đ) *</Text>
               <TextInput
                 style={styles.input}
                 placeholder="0"
@@ -325,6 +395,46 @@ export default function ProductsScreen() {
               />
             </View>
           </View>
+
+          <View style={styles.formSection}>
+            <Text style={styles.formSectionTitle}>
+              Giá theo size (không bắt buộc)
+            </Text>
+            <Text style={styles.formSectionHint}>
+              Bỏ trống nếu sản phẩm không có size.
+            </Text>
+            <View style={styles.sizeInputRow}>
+              {[
+                { label: "S", value: priceS, setter: setPriceS },
+                { label: "M", value: priceM, setter: setPriceM },
+                { label: "L", value: priceL, setter: setPriceL },
+              ].map((size) => (
+                <View key={size.label} style={styles.sizeInputWrap}>
+                  <Text style={styles.sizeInputLabel}>Size {size.label}</Text>
+                  <TextInput
+                    style={styles.sizeInput}
+                    placeholder="0"
+                    keyboardType="numeric"
+                    value={size.value}
+                    onChangeText={(text) =>
+                      size.setter(formatInputPrice(text))
+                    }
+                  />
+                </View>
+              ))}
+            </View>
+          </View>
+
+          <Text style={styles.inputLabel}>
+            Cảnh báo sắp hết khi tồn kho còn
+          </Text>
+          <TextInput
+            style={styles.input}
+            placeholder="5"
+            keyboardType="numeric"
+            value={lowStockThreshold}
+            onChangeText={setLowStockThreshold}
+          />
 
           <Text style={styles.inputLabel}>Loại sản phẩm *</Text>
           <View style={styles.pickerContainer}>
@@ -346,7 +456,7 @@ export default function ProductsScreen() {
             style={styles.saveButton}
             onPress={handleSaveProduct}
           >
-            <Text style={styles.saveButtonText}>LƯU THÔNG TIN</Text>
+            <Text style={styles.saveButtonText}>Lưu thông tin</Text>
           </TouchableOpacity>
         </ScrollView>
       </View>
@@ -355,12 +465,14 @@ export default function ProductsScreen() {
 
   return (
     <View style={styles.container}>
-      <Stack.Screen
-        options={{ headerShown: true, title: "Danh sách sản phẩm" }}
+      <PageHeader
+        title="Sản phẩm"
+        subtitle={`${products.length} mặt hàng trong kho`}
+        icon="inventory-2"
       />
       <View style={styles.topBar}>
         <View style={styles.searchBox}>
-          <MaterialIcons name="search" size={24} color="#888" />
+          <MaterialIcons name="search" size={22} color={colors.textMuted} />
           <TextInput
             style={styles.searchInput}
             placeholder="Tìm kiếm mặt hàng..."
@@ -369,14 +481,40 @@ export default function ProductsScreen() {
           />
           {searchQuery.length > 0 && (
             <TouchableOpacity onPress={() => setSearchQuery("")}>
-              <MaterialIcons name="close" size={20} color="#888" />
+              <MaterialIcons name="close" size={20} color={colors.textMuted} />
             </TouchableOpacity>
           )}
         </View>
-        <TouchableOpacity style={styles.btnAddMain} onPress={openAddScreen}>
-          <MaterialIcons name="add" size={28} color="#fff" />
-        </TouchableOpacity>
       </View>
+
+      {lowStockCount > 0 && (
+        <TouchableOpacity
+          style={styles.lowStockBanner}
+          onPress={() => setShowLowStockOnly(true)}
+          activeOpacity={0.85}
+        >
+          <View style={styles.lowStockBannerIcon}>
+            <MaterialIcons
+              name="notification-important"
+              size={20}
+              color={colors.warning}
+            />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.lowStockBannerTitle}>
+              {lowStockCount} sản phẩm cần nhập thêm
+            </Text>
+            <Text style={styles.lowStockBannerText}>
+              Chạm để xem hàng đã chạm ngưỡng cảnh báo.
+            </Text>
+          </View>
+          <MaterialIcons
+            name="chevron-right"
+            size={22}
+            color={colors.warning}
+          />
+        </TouchableOpacity>
+      )}
 
       <View style={styles.filterContainer}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterScroll}>
@@ -396,7 +534,7 @@ export default function ProductsScreen() {
               <MaterialIcons
                 name="warning"
                 size={16}
-                color={showLowStockOnly ? "#fff" : "#ffa500"}
+                color={showLowStockOnly ? colors.warning : colors.warning}
                 style={{ marginRight: 4 }}
               />
               <Text style={[styles.filterChipText, showLowStockOnly && styles.filterChipTextActive]}>
@@ -421,7 +559,7 @@ export default function ProductsScreen() {
       <FlatList
         data={filteredProducts}
         keyExtractor={(item) => item.id.toString()}
-        contentContainerStyle={{ padding: 15 }}
+        contentContainerStyle={styles.listContent}
         renderItem={({ item }) => (
           <TouchableOpacity
             style={styles.listItem}
@@ -434,7 +572,7 @@ export default function ProductsScreen() {
               />
             ) : (
               <View style={[styles.listImage, styles.noImage]}>
-                <MaterialIcons name="image" size={30} color="#ccc" />
+                <MaterialIcons name="image" size={30} color={colors.borderStrong} />
               </View>
             )}
             <View style={styles.listInfo}>
@@ -445,39 +583,57 @@ export default function ProductsScreen() {
             </View>
             <View style={styles.listPriceStock}>
               <Text style={styles.listPrice}>{formatPrice(item.price)}đ</Text>
-              <Text
+              <View
                 style={[
-                  styles.listStock,
-                  item.quantity <= 0 && { color: "#ff4d4d", fontWeight: "bold" },
-                  item.quantity > 0 && item.quantity <= 5 && { color: "#ffa500", fontWeight: "bold" },
+                  styles.stockBadge,
+                  item.quantity <= 0 && { backgroundColor: colors.dangerSoft },
+                  item.quantity > 0 &&
+                    item.quantity <= (item.low_stock_threshold ?? 5) && {
+                      backgroundColor: colors.warningSoft,
+                    },
                 ]}
               >
-                {item.quantity <= 0 ? "Hết hàng" : item.quantity <= 5 ? `Sắp hết: ${item.quantity}` : `Kho: ${item.quantity}`}
-              </Text>
+                <Text
+                  style={[
+                    styles.listStock,
+                    item.quantity <= 0 && { color: colors.danger },
+                    item.quantity > 0 &&
+                      item.quantity <= (item.low_stock_threshold ?? 5) && {
+                        color: colors.warning,
+                      },
+                  ]}
+                >
+                  {item.quantity <= 0
+                    ? "Hết hàng"
+                    : item.quantity <= (item.low_stock_threshold ?? 5)
+                      ? `Còn ${item.quantity}`
+                      : `Kho ${item.quantity}`}
+                </Text>
+              </View>
             </View>
           </TouchableOpacity>
         )}
         ListEmptyComponent={
-          <Text style={styles.emptyText}>
-            Chưa có sản phẩm nào hoặc không tìm thấy.
-          </Text>
+          <EmptyState
+            icon={searchQuery || showLowStockOnly ? "search-off" : "inventory-2"}
+            title={searchQuery || showLowStockOnly ? "Không có kết quả phù hợp" : "Kho chưa có sản phẩm"}
+            description={searchQuery || showLowStockOnly ? "Thử thay đổi từ khóa hoặc bộ lọc." : "Nhấn nút + để thêm mặt hàng đầu tiên."}
+          />
         }
       />
 
-      <Modal
-        visible={isDetailModalVisible}
-        transparent={true}
-        animationType="fade"
-      >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
-            <TouchableOpacity
-              style={styles.closeModalBtn}
-              onPress={() => setIsDetailModalVisible(false)}
-            >
-              <MaterialIcons name="close" size={24} color="#555" />
-            </TouchableOpacity>
+      <FloatingActionButton
+        label="Sản phẩm mới"
+        icon="add"
+        onPress={openAddScreen}
+      />
 
+      <BottomSheet
+        visible={isDetailModalVisible}
+        title={selectedProduct?.name || "Chi tiết sản phẩm"}
+        onClose={() => setIsDetailModalVisible(false)}
+      >
+          <View style={styles.modalContent}>
             {selectedProduct?.image_uri ? (
               <Image
                 source={{ uri: selectedProduct.image_uri }}
@@ -485,11 +641,10 @@ export default function ProductsScreen() {
               />
             ) : (
               <View style={[styles.modalImage, styles.noImage]}>
-                <MaterialIcons name="image" size={50} color="#ccc" />
+                <MaterialIcons name="image" size={50} color={colors.borderStrong} />
               </View>
             )}
 
-            <Text style={styles.modalName}>{selectedProduct?.name}</Text>
             <Text style={styles.modalCategory}>
               Loại: {selectedProduct?.category_name}
             </Text>
@@ -508,10 +663,38 @@ export default function ProductsScreen() {
               </Text>
             </View>
 
+            {(selectedProduct?.price_s != null ||
+              selectedProduct?.price_m != null ||
+              selectedProduct?.price_l != null) && (
+              <View style={styles.sizeSummary}>
+                {(["s", "m", "l"] as const).map((size) => {
+                  const sizePrice = selectedProduct?.[`price_${size}`];
+                  if (sizePrice == null) return null;
+                  return (
+                    <View key={size} style={styles.sizeSummaryChip}>
+                      <Text style={styles.sizeSummaryLabel}>
+                        {size.toUpperCase()}
+                      </Text>
+                      <Text style={styles.sizeSummaryPrice}>
+                        {formatPrice(sizePrice)}đ
+                      </Text>
+                    </View>
+                  );
+                })}
+              </View>
+            )}
+
             <View style={styles.modalRow}>
               <Text style={styles.modalLabel}>Tồn kho:</Text>
               <Text style={styles.modalStock}>
                 {selectedProduct?.quantity} sản phẩm
+              </Text>
+            </View>
+
+            <View style={styles.modalRow}>
+              <Text style={styles.modalLabel}>Ngưỡng cảnh báo:</Text>
+              <Text style={styles.modalStock}>
+                {selectedProduct?.low_stock_threshold ?? 5} sản phẩm
               </Text>
             </View>
 
@@ -520,192 +703,277 @@ export default function ProductsScreen() {
                 style={[styles.actionBtn, styles.deleteBtn]}
                 onPress={handleDeleteProduct}
               >
-                <MaterialIcons name="delete" size={20} color="#ff4d4d" />
-                <Text style={styles.deleteBtnText}>XÓA</Text>
+                <MaterialIcons name="delete-outline" size={20} color={colors.danger} />
+                <Text style={styles.deleteBtnText}>Xóa</Text>
               </TouchableOpacity>
 
               <TouchableOpacity
                 style={[styles.actionBtn, styles.editBtn]}
                 onPress={openEditScreen}
               >
-                <MaterialIcons name="edit" size={20} color="#fff" />
-                <Text style={styles.editBtnText}>SỬA</Text>
+                <MaterialIcons name="edit" size={20} color={colors.surface} />
+                <Text style={styles.editBtnText}>Chỉnh sửa</Text>
               </TouchableOpacity>
             </View>
           </View>
-        </View>
-      </Modal>
+      </BottomSheet>
     </View>
   );
 }
 
 // ----- CSS GIAO DIỆN -----
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: "#f4f6f8" },
+  container: { flex: 1, backgroundColor: colors.background },
 
   headerForm: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    backgroundColor: "#fff",
-    padding: 15,
-    paddingTop: 50,
-    elevation: 2,
+    backgroundColor: colors.surface,
+    paddingHorizontal: spacing.xl,
+    paddingVertical: spacing.lg,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
   },
   backButton: { flexDirection: "row", alignItems: "center", width: 100 },
   backButtonText: {
-    color: "#2e64e5",
-    fontSize: 16,
-    fontWeight: "bold",
-    marginLeft: 5,
+    color: colors.primary,
+    fontSize: 14,
+    fontWeight: "700",
+    marginLeft: spacing.xs,
   },
-  headerTitleForm: { fontSize: 18, fontWeight: "bold", color: "#333" },
+  headerTitleForm: { fontSize: 18, fontWeight: "800", color: colors.ink },
 
-  formContent: { padding: 20 },
-  imagePicker: { alignSelf: "center", marginBottom: 20 },
-  previewImage: { width: 120, height: 120, borderRadius: 15 },
+  formContent: { padding: spacing.xl },
+  imagePicker: { alignSelf: "center", marginBottom: spacing.xxl },
+  previewImage: { width: 136, height: 136, borderRadius: radius.lg },
   imagePlaceholder: {
-    width: 120,
-    height: 120,
-    borderRadius: 15,
-    backgroundColor: "#eef2ff",
+    width: 136,
+    height: 136,
+    borderRadius: radius.lg,
+    backgroundColor: colors.primarySoft,
     justifyContent: "center",
     alignItems: "center",
     borderWidth: 1,
-    borderColor: "#c7d2fe",
+    borderColor: colors.primary,
     borderStyle: "dashed",
   },
+  imagePlaceholderText: { color: colors.primary, marginTop: spacing.sm, fontSize: 13, fontWeight: "700" },
   inputLabel: {
-    fontSize: 14,
-    fontWeight: "bold",
-    color: "#555",
-    marginBottom: 5,
+    fontSize: 13,
+    fontWeight: "700",
+    color: colors.text,
+    marginBottom: spacing.sm,
   },
   input: {
-    backgroundColor: "#fff",
+    backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: "#ddd",
-    borderRadius: 8,
-    padding: 12,
-    marginBottom: 15,
-    fontSize: 16,
+    borderColor: colors.borderStrong,
+    borderRadius: radius.md,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: 13,
+    marginBottom: spacing.lg,
+    fontSize: 15,
+    color: colors.text,
   },
   row: { flexDirection: "row", justifyContent: "space-between" },
-  pickerContainer: {
-    backgroundColor: "#fff",
+  formSection: {
+    backgroundColor: colors.primarySoft,
+    borderRadius: radius.lg,
+    padding: spacing.md,
+    marginBottom: spacing.lg,
     borderWidth: 1,
-    borderColor: "#ddd",
-    borderRadius: 8,
-    marginBottom: 25,
+    borderColor: colors.border,
+  },
+  formSectionTitle: {
+    color: colors.ink,
+    fontSize: 14,
+    fontWeight: "800",
+  },
+  formSectionHint: {
+    color: colors.textMuted,
+    fontSize: 12,
+    marginTop: spacing.xs,
+    marginBottom: spacing.md,
+  },
+  sizeInputRow: {
+    flexDirection: "row",
+    gap: spacing.sm,
+  },
+  sizeInputWrap: { flex: 1 },
+  sizeInputLabel: {
+    color: colors.text,
+    fontSize: 12,
+    fontWeight: "700",
+    marginBottom: spacing.xs,
+  },
+  sizeInput: {
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: radius.md,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 11,
+    color: colors.text,
+    textAlign: "center",
+  },
+  pickerContainer: {
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: radius.md,
+    marginBottom: spacing.xxl,
+    overflow: "hidden",
   },
   saveButton: {
-    backgroundColor: "#28a745",
+    backgroundColor: colors.primary,
     padding: 15,
-    borderRadius: 8,
+    borderRadius: radius.md,
     alignItems: "center",
-    elevation: 2,
+    ...shadow.card,
     marginBottom: 40,
   },
-  saveButtonText: { color: "#fff", fontSize: 16, fontWeight: "bold" },
+  saveButtonText: { color: colors.surface, fontSize: 15, fontWeight: "800" },
 
   filterContainer: {
-    backgroundColor: "#fff",
-    paddingVertical: 10,
-    borderBottomWidth: 1,
-    borderBottomColor: "#eee",
+    paddingVertical: spacing.sm,
+  },
+  lowStockBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    marginHorizontal: spacing.xl,
+    marginBottom: spacing.sm,
+    padding: spacing.md,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.warning,
+    backgroundColor: colors.warningSoft,
+  },
+  lowStockBannerIcon: {
+    width: 38,
+    height: 38,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: radius.pill,
+    backgroundColor: colors.surface,
+    marginRight: spacing.md,
+  },
+  lowStockBannerTitle: {
+    color: colors.ink,
+    fontSize: 13,
+    fontWeight: "800",
+  },
+  lowStockBannerText: {
+    color: colors.textMuted,
+    fontSize: 11,
+    marginTop: 2,
   },
   filterScroll: {
-    paddingHorizontal: 15,
+    paddingHorizontal: spacing.xl,
     flexDirection: "row",
   },
   filterChip: {
-    paddingHorizontal: 16,
+    paddingHorizontal: 14,
     paddingVertical: 8,
-    borderRadius: 20,
-    backgroundColor: "#f0f2f5",
+    borderRadius: radius.pill,
+    backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: "#e4e6eb",
-    marginRight: 8,
+    borderColor: colors.border,
+    marginRight: spacing.sm,
   },
   filterChipActive: {
-    backgroundColor: "#2e64e5",
-    borderColor: "#2e64e5",
+    backgroundColor: colors.primary,
+    borderColor: colors.primary,
   },
   filterChipText: {
     fontSize: 14,
-    color: "#555",
-    fontWeight: "600",
+    color: colors.textMuted,
+    fontWeight: "700",
   },
   filterChipTextActive: {
-    color: "#fff",
+    color: colors.surface,
   },
 
   topBar: {
     flexDirection: "row",
-    padding: 15,
-    backgroundColor: "#fff",
+    paddingHorizontal: spacing.xl,
+    paddingBottom: spacing.sm,
     alignItems: "center",
-    elevation: 2,
   },
   searchBox: {
     flex: 1,
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#f0f0f0",
-    borderRadius: 10,
-    paddingHorizontal: 10,
-    height: 45,
-    marginRight: 10,
+    backgroundColor: colors.surface,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    paddingHorizontal: spacing.md,
+    height: 50,
+    marginRight: spacing.sm,
+    ...shadow.card,
   },
-  searchInput: { flex: 1, fontSize: 16, marginLeft: 8 },
+  searchInput: { flex: 1, fontSize: 15, color: colors.text, marginLeft: spacing.sm },
   btnAddMain: {
-    backgroundColor: "#2e64e5",
-    width: 45,
-    height: 45,
-    borderRadius: 10,
+    backgroundColor: colors.primary,
+    width: 50,
+    height: 50,
+    borderRadius: radius.md,
     justifyContent: "center",
     alignItems: "center",
+    ...shadow.card,
+  },
+  listContent: {
+    paddingHorizontal: spacing.xl,
+    paddingTop: spacing.sm,
+    paddingBottom: 100,
   },
 
   listItem: {
     flexDirection: "row",
-    backgroundColor: "#fff",
-    marginBottom: 10,
-    padding: 12,
-    borderRadius: 12,
+    backgroundColor: colors.surface,
+    marginBottom: spacing.md,
+    padding: spacing.md,
+    borderRadius: radius.lg,
     alignItems: "center",
-    elevation: 1,
+    borderWidth: 1,
+    borderColor: colors.border,
+    ...shadow.card,
   },
-  listImage: { width: 60, height: 60, borderRadius: 8, marginRight: 12 },
+  listImage: { width: 64, height: 64, borderRadius: radius.md, marginRight: spacing.md },
   noImage: {
-    backgroundColor: "#eee",
+    backgroundColor: colors.surfaceMuted,
     justifyContent: "center",
     alignItems: "center",
   },
   listInfo: { flex: 1, justifyContent: "center" },
-  listName: { fontSize: 16, fontWeight: "bold", color: "#333" },
-  listCategory: { fontSize: 13, color: "#888", marginTop: 4 },
+  listName: { fontSize: 16, fontWeight: "700", color: colors.ink },
+  listCategory: { fontSize: 13, color: colors.textMuted, marginTop: spacing.xs },
   listPriceStock: { alignItems: "flex-end" },
-  listPrice: { fontSize: 15, fontWeight: "bold", color: "#e52e2e" },
-  listStock: { fontSize: 13, color: "#666", marginTop: 4 },
+  listPrice: { fontSize: 15, fontWeight: "800", color: colors.primary },
+  stockBadge: {
+    alignSelf: "flex-end",
+    marginTop: spacing.xs,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: radius.pill,
+    backgroundColor: colors.primarySoft,
+  },
+  listStock: { fontSize: 10, color: colors.primary, fontWeight: "800" },
   emptyText: {
     textAlign: "center",
     marginTop: 30,
-    color: "#888",
-    fontStyle: "italic",
+    color: colors.textMuted,
   },
 
   modalOverlay: {
     flex: 1,
-    backgroundColor: "rgba(0,0,0,0.5)",
+    backgroundColor: colors.overlay,
     justifyContent: "center",
     alignItems: "center",
   },
   modalContent: {
-    width: "85%",
-    backgroundColor: "#fff",
-    borderRadius: 15,
-    padding: 20,
+    width: "100%",
     alignItems: "center",
     position: "relative",
   },
@@ -716,30 +984,54 @@ const styles = StyleSheet.create({
     zIndex: 10,
     padding: 5,
   },
-  modalImage: { width: 100, height: 100, borderRadius: 15, marginBottom: 15 },
+  modalImage: { width: 128, height: 128, borderRadius: radius.lg, marginBottom: spacing.md },
   modalName: {
     fontSize: 20,
     fontWeight: "bold",
     textAlign: "center",
     marginBottom: 5,
-    color: "#333",
+    color: colors.ink,
   },
-  modalCategory: { fontSize: 14, color: "#888", marginBottom: 20 },
+  modalCategory: { fontSize: 14, color: colors.textMuted, marginBottom: 20, alignSelf: "flex-start" },
   modalRow: {
     flexDirection: "row",
     width: "100%",
     justifyContent: "space-between",
     paddingVertical: 10,
     borderBottomWidth: 1,
-    borderBottomColor: "#eee",
+    borderBottomColor: colors.border,
   },
-  modalLabel: { fontSize: 16, color: "#555" },
-  modalPrice: { fontSize: 18, fontWeight: "bold", color: "#e52e2e" },
-  modalImportPrice: { fontSize: 18, fontWeight: "bold", color: "#2e64e5" },
-  modalStock: { fontSize: 16, fontWeight: "bold", color: "#333" },
+  modalLabel: { fontSize: 15, color: colors.textMuted },
+  modalPrice: { fontSize: 17, fontWeight: "800", color: colors.primary },
+  sizeSummary: {
+    width: "100%",
+    flexDirection: "row",
+    gap: spacing.sm,
+    paddingVertical: spacing.md,
+  },
+  sizeSummaryChip: {
+    flex: 1,
+    alignItems: "center",
+    backgroundColor: colors.primarySoft,
+    borderRadius: radius.md,
+    paddingVertical: spacing.sm,
+  },
+  sizeSummaryLabel: {
+    color: colors.primary,
+    fontWeight: "900",
+    fontSize: 12,
+  },
+  sizeSummaryPrice: {
+    color: colors.ink,
+    fontWeight: "700",
+    fontSize: 12,
+    marginTop: 2,
+  },
+  modalImportPrice: { fontSize: 17, fontWeight: "700", color: colors.info },
+  modalStock: { fontSize: 16, fontWeight: "700", color: colors.ink },
   filterChipLowStockActive: {
-    backgroundColor: "#ffa500",
-    borderColor: "#ffa500",
+    backgroundColor: colors.warningSoft,
+    borderColor: colors.warning,
   },
 
   modalActions: {
@@ -752,17 +1044,17 @@ const styles = StyleSheet.create({
     flex: 1,
     flexDirection: "row",
     padding: 12,
-    borderRadius: 8,
+    borderRadius: radius.md,
     justifyContent: "center",
     alignItems: "center",
     marginHorizontal: 5,
   },
   deleteBtn: {
-    backgroundColor: "#ffe6e6",
+    backgroundColor: colors.dangerSoft,
     borderWidth: 1,
-    borderColor: "#ff4d4d",
+    borderColor: colors.danger,
   },
-  deleteBtnText: { color: "#ff4d4d", fontWeight: "bold", marginLeft: 5 },
-  editBtn: { backgroundColor: "#2e64e5" },
-  editBtnText: { color: "#fff", fontWeight: "bold", marginLeft: 5 },
+  deleteBtnText: { color: colors.danger, fontWeight: "700", marginLeft: 5 },
+  editBtn: { backgroundColor: colors.primary },
+  editBtnText: { color: colors.surface, fontWeight: "700", marginLeft: 5 },
 });

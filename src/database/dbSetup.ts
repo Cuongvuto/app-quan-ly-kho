@@ -22,12 +22,34 @@ export const initDatabase = async (db: SQLiteDatabase) => {
   } catch {
     // Column already exists or table does not exist yet
   }
+  try {
+    await db.execAsync(`ALTER TABLE Categories ADD COLUMN image_uri TEXT;`);
+  } catch {
+    // Column already exists or table does not exist yet
+  }
+  const additiveMigrations = [
+    `ALTER TABLE Products ADD COLUMN price_s REAL;`,
+    `ALTER TABLE Products ADD COLUMN price_m REAL;`,
+    `ALTER TABLE Products ADD COLUMN price_l REAL;`,
+    `ALTER TABLE Products ADD COLUMN low_stock_threshold INTEGER NOT NULL DEFAULT 5;`,
+    `ALTER TABLE Orders ADD COLUMN customer_name TEXT;`,
+    `ALTER TABLE Orders ADD COLUMN customer_phone TEXT;`,
+  ];
+
+  for (const statement of additiveMigrations) {
+    try {
+      await db.execAsync(statement);
+    } catch {
+      // Column already exists or table does not exist yet
+    }
+  }
 
   // Tạo lại bảng mới hoàn toàn
   await db.execAsync(`
     CREATE TABLE IF NOT EXISTS Categories (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
-      name TEXT NOT NULL
+      name TEXT NOT NULL,
+      image_uri TEXT
     );
   `);
 
@@ -38,8 +60,12 @@ export const initDatabase = async (db: SQLiteDatabase) => {
       category_id INTEGER,
       image_uri TEXT,
       price REAL NOT NULL,
+      price_s REAL,
+      price_m REAL,
+      price_l REAL,
       quantity INTEGER NOT NULL DEFAULT 0,
       import_price REAL NOT NULL DEFAULT 0,
+      low_stock_threshold INTEGER NOT NULL DEFAULT 5,
       FOREIGN KEY (category_id) REFERENCES Categories (id) ON DELETE SET NULL
     );
   `);
@@ -50,7 +76,9 @@ export const initDatabase = async (db: SQLiteDatabase) => {
       created_at TEXT NOT NULL,
       total_amount REAL NOT NULL,
       status TEXT DEFAULT 'completed',
-      payment_method TEXT DEFAULT 'cash'
+      payment_method TEXT DEFAULT 'cash',
+      customer_name TEXT,
+      customer_phone TEXT
     );
   `);
 
@@ -68,5 +96,5 @@ export const initDatabase = async (db: SQLiteDatabase) => {
     );
   `);
 
-  console.log("Database đã được reset và tạo mới thành công!");
+  console.log("Database đã được khởi tạo thành công!");
 };

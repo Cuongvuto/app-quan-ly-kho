@@ -4,7 +4,7 @@
     "slug": "app-quan-ly-kho",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/images/icon.png",
+    "icon": "./assets/images/app-icon.png",
     "scheme": "appquanlykho",
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
@@ -13,12 +13,11 @@
     },
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
-        "foregroundImage": "./assets/images/android-icon-foreground.png",
-        "backgroundImage": "./assets/images/android-icon-background.png",
-        "monochromeImage": "./assets/images/android-icon-monochrome.png"
+        "backgroundColor": "#D9F3F5",
+        "foregroundImage": "./assets/images/android-icon-foreground-logo.png"
       },
       "edgeToEdgeEnabled": true,
+      "softwareKeyboardLayoutMode": "resize",
       "predictiveBackGestureEnabled": false,
       "package": "com.cuongdz.appquanlykho"
     },
@@ -31,16 +30,26 @@
       [
         "expo-splash-screen",
         {
-          "image": "./assets/images/splash-icon.png",
-          "imageWidth": 200,
+          "image": "./assets/images/logo.png",
+          "imageWidth": 230,
           "resizeMode": "contain",
-          "backgroundColor": "#ffffff",
+          "backgroundColor": "#F2FBFC",
           "dark": {
-            "backgroundColor": "#000000"
+            "backgroundColor": "#F2FBFC"
           }
         }
       ],
-      "expo-sqlite"
+      "expo-sqlite",
+      [
+        "expo-navigation-bar",
+        {
+          "backgroundColor": "#F2FBFC",
+          "barStyle": "dark",
+          "visibility": "hidden",
+          "behavior": "overlay-swipe",
+          "position": "absolute"
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,
